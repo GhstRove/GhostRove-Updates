@@ -39,7 +39,15 @@
       "sourceReference": null,
       "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "fallbackSource": "protanki-mega-eu",
+      "independentSourceStatus": "not-established",
+      "patchValidation": "code-dependencies-and-isolated-runtime-review",
+      "monitor": {
+        "type": "shared-source",
+        "id": "protanki-mega-eu",
+        "role": "fallback"
+      }
     },
     {
       "id": "interface-scale",
@@ -66,7 +74,8 @@
       "automaticPublication": false,
       "monitor": {
         "type": "shared-source",
-        "id": "protanki-mega-eu"
+        "id": "protanki-mega-eu",
+        "role": "fallback"
       },
       "historicalReferences": [
         "https://mirtankov.su/mody/ikonki/ikonki-s-otmechennymi-klassami-tehniki-dlya-wot-089"
@@ -78,7 +87,10 @@
           "gui/flash/atlases/battleAtlas.xml"
         ],
         "exclusiveGroup": "tank-icons"
-      }
+      },
+      "fallbackSource": "protanki-mega-eu",
+      "independentSourceStatus": "not-established",
+      "patchValidation": "atlas-mapping-and-target-client-visual-review"
     },
     {
       "id": "tank-icons-yusha-protanki",
@@ -90,7 +102,8 @@
       "automaticPublication": false,
       "monitor": {
         "type": "shared-source",
-        "id": "protanki-mega-eu"
+        "id": "protanki-mega-eu",
+        "role": "fallback"
       },
       "historicalReferences": [],
       "extraction": {
@@ -100,7 +113,10 @@
           "gui/flash/atlases/battleAtlas.xml"
         ],
         "exclusiveGroup": "tank-icons"
-      }
+      },
+      "fallbackSource": "protanki-mega-eu",
+      "independentSourceStatus": "not-established",
+      "patchValidation": "atlas-mapping-and-target-client-visual-review"
     },
     {
       "id": "tank-icons-copckbcb",
@@ -112,7 +128,8 @@
       "automaticPublication": false,
       "monitor": {
         "type": "shared-source",
-        "id": "protanki-mega-eu"
+        "id": "protanki-mega-eu",
+        "role": "fallback"
       },
       "historicalReferences": [
         "https://koreanrandom.com/forum/profile/29930-copck_bcb/"
@@ -124,7 +141,10 @@
           "gui/flash/atlases/battleAtlas.xml"
         ],
         "exclusiveGroup": "tank-icons"
-      }
+      },
+      "fallbackSource": "protanki-mega-eu",
+      "independentSourceStatus": "not-established",
+      "patchValidation": "atlas-mapping-and-target-client-visual-review"
     },
     {
       "id": "tank-icons-meanmachins",
@@ -136,7 +156,8 @@
       "automaticPublication": false,
       "monitor": {
         "type": "shared-source",
-        "id": "protanki-mega-eu"
+        "id": "protanki-mega-eu",
+        "role": "fallback"
       },
       "historicalReferences": [],
       "extraction": {
@@ -146,7 +167,10 @@
           "gui/flash/atlases/battleAtlas.xml"
         ],
         "exclusiveGroup": "tank-icons"
-      }
+      },
+      "fallbackSource": "protanki-mega-eu",
+      "independentSourceStatus": "not-established",
+      "patchValidation": "atlas-mapping-and-target-client-visual-review"
     },
     {
       "id": "tank-icons-blackspy",
@@ -158,7 +182,8 @@
       "automaticPublication": false,
       "monitor": {
         "type": "shared-source",
-        "id": "protanki-mega-eu"
+        "id": "protanki-mega-eu",
+        "role": "fallback"
       },
       "historicalReferences": [
         "https://roman.st/TankIconMaker/Releases?lang=ru"
@@ -170,7 +195,10 @@
           "gui/flash/atlases/battleAtlas.xml"
         ],
         "exclusiveGroup": "tank-icons"
-      }
+      },
+      "fallbackSource": "protanki-mega-eu",
+      "independentSourceStatus": "not-established",
+      "patchValidation": "atlas-mapping-and-target-client-visual-review"
     }
   ],
   "monitoringNote": "Version observations are candidates only; downloads and publication require separate review. Shared dependencies must be reviewed together.",
@@ -199,7 +227,20 @@
       "localBuild": 98,
       "localPatch": "2.4.2.1",
       "acquisition": "review-required",
-      "notes": "Track public EU release metadata; do not execute the installer or bypass early access. Extract and review only the selected styles from an authorized copy."
+      "notes": "Track public EU release metadata; do not execute the installer or bypass early access. Extract and review only the selected styles from an authorized copy.",
+      "role": "fallback"
     }
+  },
+  "updatePolicy": {
+    "priority": [
+      "validate-existing-on-target-patch",
+      "adapt-locally-if-compatible-and-permitted",
+      "verified-original-author-source",
+      "authorized-third-party-pack-fallback"
+    ],
+    "requireTargetPatchValidation": true,
+    "requirePublisherSignature": true,
+    "unverifiedCompatibility": "retain-selection-do-not-install-on-target-patch",
+    "automaticThirdPartyPublication": false
   }
 }
