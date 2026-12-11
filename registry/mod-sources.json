@@ -60,46 +60,117 @@
       "id": "tank-icons-master-xh",
       "name": "Master_XH",
       "localRevision": "fcd70dadd75292adb1b1a540f44c5850d0c48e395d0fcd31dab001e874c82f9a",
-      "sourceReference": null,
+      "sourceReference": "https://www.protanki.eu/ru/packs/extended",
       "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "shared-source",
+        "id": "protanki-mega-eu"
+      },
+      "historicalReferences": [
+        "https://mirtankov.su/mody/ikonki/ikonki-s-otmechennymi-klassami-tehniki-dlya-wot-089"
+      ],
+      "extraction": {
+        "format": "atlas-pair",
+        "paths": [
+          "gui/flash/atlases/battleAtlas.dds",
+          "gui/flash/atlases/battleAtlas.xml"
+        ],
+        "exclusiveGroup": "tank-icons"
+      }
     },
     {
       "id": "tank-icons-yusha-protanki",
       "name": "Yusha ProTanki",
       "localRevision": "40cd987393297904b0ee7642384a84ba5c1095b6e677b66d973931db2de83f78",
-      "sourceReference": null,
+      "sourceReference": "https://www.protanki.eu/ru/packs/extended",
       "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "shared-source",
+        "id": "protanki-mega-eu"
+      },
+      "historicalReferences": [],
+      "extraction": {
+        "format": "atlas-pair",
+        "paths": [
+          "gui/flash/atlases/battleAtlas.dds",
+          "gui/flash/atlases/battleAtlas.xml"
+        ],
+        "exclusiveGroup": "tank-icons"
+      }
     },
     {
       "id": "tank-icons-copckbcb",
       "name": "COPCK_BCB",
       "localRevision": "cb64ee61008b65e3d32a3698a112593bdae3ffdb92a5a80e178807c37ec77f2d",
-      "sourceReference": null,
+      "sourceReference": "https://www.protanki.eu/ru/packs/extended",
       "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "shared-source",
+        "id": "protanki-mega-eu"
+      },
+      "historicalReferences": [
+        "https://koreanrandom.com/forum/profile/29930-copck_bcb/"
+      ],
+      "extraction": {
+        "format": "atlas-pair",
+        "paths": [
+          "gui/flash/atlases/battleAtlas.dds",
+          "gui/flash/atlases/battleAtlas.xml"
+        ],
+        "exclusiveGroup": "tank-icons"
+      }
     },
     {
       "id": "tank-icons-meanmachins",
       "name": "MeanMachins",
       "localRevision": "13a1c8da0f52910bd581987236568fe55718d81253c35811bc690775efb76192",
-      "sourceReference": null,
+      "sourceReference": "https://www.protanki.eu/ru/packs/extended",
       "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "shared-source",
+        "id": "protanki-mega-eu"
+      },
+      "historicalReferences": [],
+      "extraction": {
+        "format": "atlas-pair",
+        "paths": [
+          "gui/flash/atlases/battleAtlas.dds",
+          "gui/flash/atlases/battleAtlas.xml"
+        ],
+        "exclusiveGroup": "tank-icons"
+      }
     },
     {
       "id": "tank-icons-blackspy",
       "name": "Black Spy",
       "localRevision": "0909193c1f707640f76a42642005084e32ec52be70b76863dbb1366ec2540c67",
-      "sourceReference": null,
+      "sourceReference": "https://www.protanki.eu/ru/packs/extended",
       "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "shared-source",
+        "id": "protanki-mega-eu"
+      },
+      "historicalReferences": [
+        "https://roman.st/TankIconMaker/Releases?lang=ru"
+      ],
+      "extraction": {
+        "format": "atlas-pair",
+        "paths": [
+          "gui/flash/atlases/battleAtlas.dds",
+          "gui/flash/atlases/battleAtlas.xml"
+        ],
+        "exclusiveGroup": "tank-icons"
+      }
     }
   ],
   "monitoringNote": "Version observations are candidates only; downloads and publication require separate review. Shared dependencies must be reviewed together.",
@@ -120,5 +191,15 @@
         "localVersion": "2.1.18"
       }
     }
-  ]
+  ],
+  "sharedSources": {
+    "protanki-mega-eu": {
+      "type": "modpack-release",
+      "url": "https://www.protanki.eu/ru/packs/extended",
+      "localBuild": 98,
+      "localPatch": "2.4.2.1",
+      "acquisition": "review-required",
+      "notes": "Track public EU release metadata; do not execute the installer or bypass early access. Extract and review only the selected styles from an authorized copy."
+    }
+  }
 }
