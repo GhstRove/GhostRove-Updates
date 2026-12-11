@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "purpose": "Source and local revision inventory only; not a trusted update index or proof of runtime compatibility.",
+  "build": 481,
+  "patch": "2.4.2.1",
+  "mods": [
+    {
+      "id": "floating-damage",
+      "name": "Душа танка",
+      "localRevision": "9d2a7c7c624bd214503ec357e381c8082b15e6ad5eeb5a6895d033382c02f2af",
+      "sourceReference": "https://wotspeak.org/mods/773-mod-bvm-wot.html",
+      "provenance": "Existing GhostRove source registry",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "garage-clock",
+      "name": "Годинник в ангарі",
+      "localRevision": "a86d45f7591c676e59a36272df703e1b1f7db8d346dbed59a4fdc2754152ebec",
+      "sourceReference": "https://wotspeak.org/mods/68-chasy-v-angare-wot.html",
+      "provenance": "Existing GhostRove source registry",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "enemy-announcer",
+      "name": "Світлофор",
+      "localRevision": "8b03bf55a38d02fb967a0033f0e824ba4d1561e4ce7bf12cc870e039bae94a87",
+      "sourceReference": null,
+      "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "interface-scale",
+      "name": "Масштабування інтерфейсу",
+      "localRevision": "3c934974db883f218aabcc21442da5a34d005715951c896e156a483f9ed48b4c",
+      "sourceReference": "https://wotmods.net/world-of-tanks-mods/user-interface/custom-ui-scale/",
+      "provenance": "Existing GhostRove source registry",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "tank-icons-master-xh",
+      "name": "Master_XH",
+      "localRevision": "fcd70dadd75292adb1b1a540f44c5850d0c48e395d0fcd31dab001e874c82f9a",
+      "sourceReference": null,
+      "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "tank-icons-yusha-protanki",
+      "name": "Yusha ProTanki",
+      "localRevision": "40cd987393297904b0ee7642384a84ba5c1095b6e677b66d973931db2de83f78",
+      "sourceReference": null,
+      "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "tank-icons-copckbcb",
+      "name": "COPCK_BCB",
+      "localRevision": "cb64ee61008b65e3d32a3698a112593bdae3ffdb92a5a80e178807c37ec77f2d",
+      "sourceReference": null,
+      "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "tank-icons-meanmachins",
+      "name": "MeanMachins",
+      "localRevision": "13a1c8da0f52910bd581987236568fe55718d81253c35811bc690775efb76192",
+      "sourceReference": null,
+      "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    },
+    {
+      "id": "tank-icons-blackspy",
+      "name": "Black Spy",
+      "localRevision": "0909193c1f707640f76a42642005084e32ec52be70b76863dbb1366ec2540c67",
+      "sourceReference": null,
+      "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
+      "redistributionPermission": "unverified",
+      "automaticPublication": false
+    }
+  ]
+}
