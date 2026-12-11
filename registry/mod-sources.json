@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "purpose": "Source and local revision inventory only; not a trusted update index or proof of runtime compatibility.",
-  "build": 481,
+  "build": 491,
   "patch": "2.4.2.1",
   "mods": [
     {
@@ -11,7 +11,11 @@
       "sourceReference": "https://wotspeak.org/mods/773-mod-bvm-wot.html",
       "provenance": "Existing GhostRove source registry",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "wotspeak",
+        "url": "https://wotspeak.org/mods/773-mod-bvm-wot.html"
+      }
     },
     {
       "id": "garage-clock",
@@ -20,7 +24,13 @@
       "sourceReference": "https://wotspeak.org/mods/68-chasy-v-angare-wot.html",
       "provenance": "Existing GhostRove source registry",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "aslain-changelog",
+        "url": "https://aslain.com/index.php?/profile/1-aslain/&do=content&page=0",
+        "label": "Garage Clock",
+        "localVersion": "1.0.01"
+      }
     },
     {
       "id": "enemy-announcer",
@@ -38,7 +48,13 @@
       "sourceReference": "https://wotmods.net/world-of-tanks-mods/user-interface/custom-ui-scale/",
       "provenance": "Existing GhostRove source registry",
       "redistributionPermission": "unverified",
-      "automaticPublication": false
+      "automaticPublication": false,
+      "monitor": {
+        "type": "aslain-changelog",
+        "url": "https://aslain.com/index.php?/profile/1-aslain/&do=content&page=0",
+        "label": "Custom UI Scale",
+        "localVersion": "1.2.00"
+      }
     },
     {
       "id": "tank-icons-master-xh",
@@ -84,6 +100,25 @@
       "provenance": "ProTanki Mega EU 98 supplied installer; independent endpoint not yet established",
       "redistributionPermission": "unverified",
       "automaticPublication": false
+    }
+  ],
+  "monitoringNote": "Version observations are candidates only; downloads and publication require separate review. Shared dependencies must be reviewed together.",
+  "dependencies": [
+    {
+      "id": "aslain-modmenu",
+      "name": "Mod Menu",
+      "usedBy": [
+        "garage-clock",
+        "interface-scale"
+      ],
+      "redistributionPermission": "unverified",
+      "automaticPublication": false,
+      "monitor": {
+        "type": "github-release",
+        "url": "https://api.github.com/repos/Aslain/modmenu/releases/latest",
+        "assetPrefix": "aslain.modmenu_",
+        "localVersion": "2.1.18"
+      }
     }
   ]
 }
