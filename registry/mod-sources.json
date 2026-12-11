@@ -210,14 +210,16 @@
         "garage-clock",
         "interface-scale"
       ],
-      "redistributionPermission": "unverified",
+      "redistributionPermission": "unchanged-release-asset-permitted",
       "automaticPublication": false,
       "monitor": {
         "type": "github-release",
         "url": "https://api.github.com/repos/Aslain/modmenu/releases/latest",
         "assetPrefix": "aslain.modmenu_",
         "localVersion": "2.1.18"
-      }
+      },
+      "permissionReference": "https://github.com/Aslain/modmenu#license",
+      "candidateAcquisition": "github-release-asset"
     }
   ],
   "sharedSources": {
