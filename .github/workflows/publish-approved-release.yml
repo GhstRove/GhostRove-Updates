@@ -1,0 +1,93 @@
+name: Publish approved GhostRove release
+on:
+  push:
+    branches: [main]
+    paths: ['release-approvals/*.json']
+  workflow_dispatch:
+    inputs:
+      sequence:
+        description: Approved release number
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REQUESTED_SEQUENCE: ${{ inputs.sequence }}
+    steps:
+      - name: Read exact approval at this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            [[ "$REQUESTED_SEQUENCE" =~ ^[1-9][0-9]{0,14}$ ]]
+            approval="release-approvals/channel-$REQUESTED_SEQUENCE.json"
+          else
+            mapfile -t approvals < <(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.files[] | select(.status == "added") | .filename' | grep -E '^release-approvals/channel-[1-9][0-9]{0,14}\.json$')
+            [ "${#approvals[@]}" -eq 1 ]
+            approval="${approvals[0]}"
+          fi
+          mkdir -p release
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/$approval?ref=$GITHUB_SHA" > approval.json
+          cat > public.pem <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=
+          -----END PUBLIC KEY-----
+          PEM
+          python3 - <<'PY'
+          import json, pathlib, re
+          a = json.loads(pathlib.Path("approval.json").read_text())
+          assert isinstance(a["index"], str) and len(a["index"].encode()) <= 1048576
+          assert re.fullmatch("[0-9a-f]{128}", a["signatureHex"])
+          pathlib.Path("release/ghostrove-index.json").write_bytes(a["index"].encode())
+          pathlib.Path("release/ghostrove-index.sig").write_bytes(bytes.fromhex(a["signatureHex"]))
+          PY
+          openssl pkeyutl -verify -pubin -inkey public.pem -rawin -in release/ghostrove-index.json -sigfile release/ghostrove-index.sig
+      - name: Validate release and retrieve approved content
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, re, time
+          x = json.loads(pathlib.Path("release/ghostrove-index.json").read_bytes())
+          n = x["sequence"]
+          assert x["schema"] == 1 and x["repository"] == os.environ["GH_REPO"]
+          assert type(n) is int and 1 < n < 10**15 and x["tag"] == f"ghostrove-channel-{n}"
+          assert re.fullmatch(r"\d+(?:\.\d+){2,3}", x["patch"])
+          assert x["expires"] > int(time.time()*1000)
+          assert x.get("kind") in ("delta", "snapshot")
+          blobs = {}
+          for p in x["packages"]:
+              for b in p["blobs"]:
+                  h, size = b["sha256"], b["bytes"]
+                  assert re.fullmatch("[a-f0-9]{64}", h) and type(size) is int and 0 <= size <= 128*1024*1024
+                  assert h not in blobs or blobs[h] == size
+                  blobs[h] = size
+          assert sum(blobs.values()) <= 512*1024*1024
+          pathlib.Path("tag.txt").write_text(x["tag"])
+          pathlib.Path("blobs.txt").write_text("".join(f"{h} {size}\n" for h, size in blobs.items()))
+          PY
+          while read -r hash size; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/approved-payloads/$hash?ref=$GITHUB_SHA" > "release/$hash"
+            [ "$(wc -c < "release/$hash")" -eq "$size" ]
+            printf '%s  %s\n' "$hash" "release/$hash" | sha256sum -c -
+          done < blobs.txt
+      - name: Publish verified release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(cat tag.txt)"
+          latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          [[ "$latest" =~ ^ghostrove-channel-([1-9][0-9]{0,14})$ ]]
+          previous="${BASH_REMATCH[1]}"
+          next="${tag#ghostrove-channel-}"
+          [ "$next" -eq "$((previous+1))" ]
+          gh release create "$tag" release/* --target "$GITHUB_SHA" --latest --title "GhostRove channel $next" --notes "Owner-signed, integrity-verified release."
