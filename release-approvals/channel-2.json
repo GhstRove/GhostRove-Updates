@@ -1,0 +1,4 @@
+{
+  "index": "{\"schema\":1,\"repository\":\"GhstRove/GhostRove-Updates\",\"patch\":\"2.4.2.1\",\"sequence\":2,\"tag\":\"ghostrove-channel-2\",\"kind\":\"delta\",\"expires\":1804780676199,\"packages\":[{\"id\":\"ghostrove-channel-check\",\"manifest\":{\"id\":\"ghostrove-channel-check\",\"version\":\"2.4.2.1\",\"files\":[{\"scope\":\"res_mods\",\"name\":\"ghostrove/channel-check.txt\",\"sha256\":\"4c95f2705b71c5d41eb6a62c9b5a819ff0e47fe5c4dab602889869e8dc801d68\",\"bytes\":72}]},\"revision\":\"73147253ec58e56ff6bca764927bfcd3b2da0ac8c6aa7f49cb68cf860b61c1e5\",\"blobs\":[{\"sha256\":\"4c95f2705b71c5d41eb6a62c9b5a819ff0e47fe5c4dab602889869e8dc801d68\",\"bytes\":72}]}],\"retired\":[]}",
+  "signatureHex": "70f2ca1c45e9c4f355f2b1b4791291f8957a0d12fb00c1d4af54c0dd73222f3e59b3719092ea1be7fd4d3a63f3d43b5c9b7679595f3159c44cfb3537c462a007"
+}
