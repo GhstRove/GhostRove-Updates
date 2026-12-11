@@ -1,0 +1,4 @@
+{
+  "index": "{\"schema\":1,\"repository\":\"GhstRove/GhostRove-Updates\",\"patch\":\"2.4.2.1\",\"sequence\":4,\"tag\":\"ghostrove-channel-4\",\"kind\":\"delta\",\"expires\":1804781484939,\"packages\":[],\"retired\":[\"ghostrove-channel-check\"]}",
+  "signatureHex": "e8bff7e36d398732bca957e674133e130ad4b8aff7fb4b855772cf0bc11ff440ff94a894f7afa417b1554f57541cbce867bcfb611aad203d66b369902bebc501"
+}
