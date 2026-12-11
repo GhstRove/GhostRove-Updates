@@ -1,0 +1,34 @@
+name: Publish owner-signed GhostRove channel 1
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify owner-approved empty index
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p channel
+          # Exact readable JSON approved and signed by the repository owner.
+          # No mod packages, executable payloads, or private keys.
+          printf '%s' '{"schema":1,"repository":"GhstRove/GhostRove-Updates","patch":"2.4.2.1","sequence":1,"tag":"ghostrove-channel-1","expires":1804755379181,"packages":[]}' > channel/ghostrove-index.json
+          # Public Ed25519 signature, supplied by the owner in hexadecimal.
+          printf '%s' 'ea1461598dfa4222659289c139212677ff5f60957e2721e406a03c095c3cba970ff0696060ac593b4ba8327911a4d955ab733c69e4d1b62eeefbef10f8318a03' | xxd -r -p > channel/ghostrove-index.sig
+          cat > public.pem <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=
+          -----END PUBLIC KEY-----
+          PEM
+          openssl pkeyutl -verify -pubin -inkey public.pem -rawin -in channel/ghostrove-index.json -sigfile channel/ghostrove-index.sig
+          cat channel/ghostrove-index.json
+      - name: Publish verified empty channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create ghostrove-channel-1 channel/ghostrove-index.json channel/ghostrove-index.sig --target "$GITHUB_SHA" --latest --title "GhostRove channel 1" --notes "Owner-signed empty channel for WoT 2.4.2.1. No installable updates."
