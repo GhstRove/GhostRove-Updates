@@ -72,11 +72,21 @@ jobs:
                   assert h not in blobs or blobs[h] == size
                   blobs[h] = size
           assert sum(blobs.values()) <= 512*1024*1024
+          local = x.get("localOnlyBlobs", [])
+          assert isinstance(local, list) and len(local) == len(set(local)) and set(local) <= set(blobs)
+          assert not local or x["kind"] == "delta"
           pathlib.Path("tag.txt").write_text(x["tag"])
-          pathlib.Path("blobs.txt").write_text("".join(f"{h} {size}\n" for h, size in blobs.items()))
+          pathlib.Path("blobs.txt").write_text("".join(f"{h} {size}\n" for h, size in blobs.items() if h not in local))
+          print(f"{len(local)} signed local-only payload(s) excluded from publication")
           PY
           while read -r hash size; do
-            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/approved-payloads/$hash?ref=$GITHUB_SHA" > "release/$hash"
+            if [ "$hash" = "99a43fc522882a146fbf8f671e64d6a74e72bd98bc3770c3ce83f22668699dfe" ]; then
+              # Original unchanged release asset; redistribution expressly permitted by its author.
+              [ "$size" -eq 1596879 ]
+              curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 --max-filesize 1596879 'https://github.com/Aslain/modmenu/releases/download/v2.1.22/aslain.modmenu_2.1.22.wotmod' -o "release/$hash"
+            else
+              gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/approved-payloads/$hash?ref=$GITHUB_SHA" > "release/$hash"
+            fi
             [ "$(wc -c < "release/$hash")" -eq "$size" ]
             printf '%s  %s\n' "$hash" "release/$hash" | sha256sum -c -
           done < blobs.txt
