@@ -1,0 +1,26 @@
+name: GhostRove isolated transport test
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate readable synthetic test data
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p test-assets
+          printf '%s\n' 'GhostRove transport test. No game files.' > test-assets/test-message.txt
+          sha256sum test-assets/test-message.txt > test-assets/checksum.txt
+          cat test-assets/test-message.txt test-assets/checksum.txt
+      - name: Publish isolated prerelease, never latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="transport-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" test-assets/test-message.txt test-assets/checksum.txt --target "$GITHUB_SHA" --prerelease --latest=false --title "GhostRove transport test (not a mod update)" --notes "Plain text and its SHA-256 only. No game files or production keys. Not an installable update."
