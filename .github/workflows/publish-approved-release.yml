@@ -65,8 +65,22 @@ jobs:
           assert x["expires"] > int(time.time()*1000)
           assert x.get("kind") in ("delta", "snapshot")
           blobs = {}
+          compact = "blobLayout" in x
+          if compact:
+              assert x["kind"] == "snapshot" and x["blobLayout"] == "manifest-v1"
+              assert not x.get("retired")
+          assert 0 < len(x["packages"]) <= 1000 or (x["kind"] == "delta" and x.get("retired") and x["packages"] == [])
+          ids = set()
           for p in x["packages"]:
-              for b in p["blobs"]:
+              assert p["id"] not in ids
+              ids.add(p["id"])
+              if x["kind"] == "snapshot":
+                  assert p.get("from") is None and p["manifest"]["version"] == x["patch"] and p["manifest"]["id"] == p["id"]
+              if compact:
+                  assert "blobs" not in p
+              files = p["manifest"]["files"] if compact else p["blobs"]
+              assert 0 < len({f["sha256"] for f in files}) <= 1024
+              for b in files:
                   h, size = b["sha256"], b["bytes"]
                   assert re.fullmatch("[a-f0-9]{64}", h) and type(size) is int and 0 <= size <= 128*1024*1024
                   assert h not in blobs or blobs[h] == size
@@ -74,7 +88,10 @@ jobs:
           assert sum(blobs.values()) <= 512*1024*1024
           local = x.get("localOnlyBlobs", [])
           assert isinstance(local, list) and len(local) == len(set(local)) and set(local) <= set(blobs)
-          assert not local or x["kind"] == "delta"
+          assert len(local) <= 10000
+          assert not local or x["kind"] == "delta" or compact
+          if x["kind"] == "snapshot":
+              pathlib.Path("alias.txt").write_text("catalog-" + x["patch"])
           pathlib.Path("tag.txt").write_text(x["tag"])
           pathlib.Path("blobs.txt").write_text("".join(f"{h} {size}\n" for h, size in blobs.items() if h not in local))
           print(f"{len(local)} signed local-only payload(s) excluded from publication")
@@ -99,5 +116,19 @@ jobs:
           [[ "$latest" =~ ^ghostrove-channel-([1-9][0-9]{0,14})$ ]]
           previous="${BASH_REMATCH[1]}"
           next="${tag#ghostrove-channel-}"
-          [ "$next" -eq "$((previous+1))" ]
-          gh release create "$tag" release/* --target "$GITHUB_SHA" --latest --title "GhostRove channel $next" --notes "Owner-signed, integrity-verified release."
+          if [ "$next" -eq "$previous" ] && [ -f alias.txt ]; then
+            gh release download "$tag" -p 'ghostrove-index.*' -D existing
+            cmp existing/ghostrove-index.json release/ghostrove-index.json
+            cmp existing/ghostrove-index.sig release/ghostrove-index.sig
+          else
+            [ "$next" -eq "$((previous+1))" ]
+            gh release create "$tag" release/* --target "$GITHUB_SHA" --latest --title "GhostRove channel $next" --notes "Owner-signed, integrity-verified release."
+          fi
+          if [ -f alias.txt ]; then
+            alias_tag="$(cat alias.txt)"
+            if gh release view "$alias_tag" >/dev/null 2>&1; then
+              gh release upload "$alias_tag" release/ghostrove-index.{json,sig} --clobber
+            else
+              gh release create "$alias_tag" release/ghostrove-index.{json,sig} --target "$GITHUB_SHA" --latest=false --title "GhostRove $alias_tag" --notes "Signed catalog. Payloads are addressed by the signed channel tag."
+            fi
+          fi
