@@ -1,0 +1,137 @@
+name: GhostRove launcher 797 to 798
+on:
+  push:
+    branches: ['release/launcher-798-c808d27b']
+    paths: ['.github/workflows/ship-launcher-798.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.ref == 'refs/heads/release/launcher-798-c808d27b' && github.event.before == '68e907c84d8be319bad4b77003d4a9b0020b8963'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify and publish the signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const a=require('node:assert/strict'),crypto=require('node:crypto');
+          const repo='GhstRove/GhostRove-Updates', commit='68e907c84d8be319bad4b77003d4a9b0020b8963';
+          const files=[
+            {
+              "sha": "b673e58c641894baf820e57e249f727eec77a215",
+              "len": 16,
+              "hash": "f9fd51ff02a47323d46713b6916dddb6a8e60132a101b004de8230d9399025a8",
+              "name": "f9fd51ff02a47323d46713b6916dddb6a8e60132a101b004de8230d9399025a8"
+            },
+            {
+              "sha": "18786eaec6afe8468048294b1445afd889ce4cba",
+              "len": 21457,
+              "hash": "84abfe2337528b3c8224f36d2a9514046f82533914862a23674f5c60fbcb9afb",
+              "name": "84abfe2337528b3c8224f36d2a9514046f82533914862a23674f5c60fbcb9afb"
+            },
+            {
+              "sha": "7a2470161b7fbe20afab62423e0b0a3e18aef647",
+              "len": 2468352,
+              "hash": "b23dd85d322932625125fd86bb07b9278cc3f9d4d05b3ee48e4166c83061b285",
+              "name": "b23dd85d322932625125fd86bb07b9278cc3f9d4d05b3ee48e4166c83061b285"
+            },
+            {
+              "sha": "57dcbc50916c2160adbaecad93f0c9f9c9fd2085",
+              "len": 1874,
+              "hash": "3878407ed051014a509a6dc443349260e785d835987af81b68794333eaee4719",
+              "name": "from-797.json"
+            }
+          ];
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+          function checked(file,b){
+            a.equal(b.length,file.len);a.equal(hash(b),file.hash);return b
+          }
+          const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+          async function api(path,method='GET',data,missing=false){
+            const binary=Buffer.isBuffer(data);
+            const prefix='https://'+(binary?'uploads':'api')+'.github.com/repos/'+repo+'/';
+            const r=await fetch(prefix+path,{method,headers:{
+              Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json',
+              'Content-Type':binary?'application/octet-stream':'application/json'},
+              body:binary?data:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(60000)});
+            if(missing&&r.status===404)return null;
+            if(!r.ok)throw Error(method+' '+path+' '+r.status);
+            return r.json()
+          }
+          async function latest(){
+            const r=await api('releases/latest');
+            a.equal(r.id,505462039);a.equal(r.tag_name,'ghostrove-stable-9');
+            console.log('latest',r.tag_name,r.id)
+          }
+          async function publicRead(tag,f){
+            const url='https://github.com/'+repo+'/releases/download/'+tag+'/'+f.name;
+            for(let i=0;i<6;i++){
+              const opts={redirect:'manual',signal:AbortSignal.timeout(45000)};
+              let r=await fetch(url,opts);
+              if([301,302,303,307,308].includes(r.status)){
+                const dst=new URL(r.headers.get('location'));
+                a(['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(dst.origin));
+                a(!dst.username&&!dst.password);
+                r=await fetch(dst,{...opts,redirect:'error'})
+              }
+              if(r.status===200){checked(f,Buffer.from(await r.arrayBuffer()));console.log(tag,f.name,f.len);return}
+              await r.body?.cancel();await sleep(5000)
+            }
+            throw Error('Unavailable: '+tag+' '+f.name)
+          }
+          async function publish(tag,name,body,list){
+            await latest();
+            a.equal(await api('git/ref/tags/'+tag,'GET',undefined,true),null);
+            const draft=await api('releases','POST',{tag_name:tag,target_commitish:commit,name,body,draft:true,prerelease:false,make_latest:'false'});
+            a(draft.draft&&Number.isSafeInteger(draft.id));a.equal(draft.tag_name,tag);
+            const path='releases/'+draft.id;
+            console.log('Draft',tag,draft.id);
+            function match(f,asset){
+              a.equal(asset.name,f.name);a.equal(asset.size,f.len);a.equal(asset.state,'uploaded');
+              a.equal(asset.digest,'sha256:'+f.hash)
+            }
+            for(const f of list)match(f,await api(path+'/assets?name='+f.name,'POST',f.bytes));
+            function confirm(r){
+              a.equal(r.id,draft.id);a.equal(r.tag_name,tag);a.equal(r.target_commitish,commit);
+              a.equal(r.assets.length,list.length);
+              for(const f of list)match(f,r.assets.find(asset=>asset.name===f.name))
+            }
+            confirm(await api(path));
+            await latest();
+            const published=await api(path,'PATCH',{draft:false,prerelease:false,make_latest:'false',target_commitish:commit});
+            a(!published.draft&&!published.prerelease);
+            confirm(await api('releases/tags/'+tag));
+            a.equal((await api('git/ref/tags/'+tag)).object.sha,commit);
+            for(const f of list)await publicRead(tag,f);
+            await latest()
+          }
+          (async()=>{
+            for(const f of files){
+              const blob=await api('git/blobs/'+f.sha);a.equal(blob.encoding,'base64');a.equal(blob.sha,f.sha);
+              f.bytes=checked(f,Buffer.from(blob.content,'base64'))
+            }
+            const envelope=JSON.parse(files[3].bytes);
+            const key=crypto.createPublicKey({type:'spki',format:'der',key:Buffer.from('MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=','base64')});
+            a.equal(hash(envelope.index),'c808d27b414f3d6a12593cc9df08e9d123bccdb6c68b9d3cabe3d43d4167e068');
+            a(crypto.verify(null,Buffer.from(envelope.index),key,Buffer.from(envelope.signatureHex,'hex')));
+            const m=JSON.parse(envelope.index);
+            a.equal(m.kind,'ghostrove-launcher-stable');a.equal(m.repository,repo);
+            a(m.schema===3&&m.base===797&&m.version===798&&m.issued<=Date.now()&&Date.now()<m.expires);
+            const plan=[...m.files,m.a04];a.equal(plan.length,3);
+            plan.forEach((entry,i)=>{a.equal(entry.sha256,files[i].name);a.equal(entry.bytes,files[i].len)});
+            for(let page=1;;page++){
+              const releases=await api('releases?per_page=10&page='+page);
+              a(!releases.some(r=>['launcher-798','launcher-stable'].includes(r.tag_name)));
+              if(releases.length<10)break
+            }
+            for(const tag of ['launcher-798','launcher-stable'])a.equal(await api('git/ref/tags/'+tag,'GET',undefined,true),null);
+            await publish('launcher-798','GhostRove Launcher 798',m.notes.uk+'\n\n'+m.notes.en+'\n\nОновлення через лаунчер №797. Файли окремо запускати не потрібно.\n\nUse Updates in build 797. No manual downloads needed.',files.slice(0,3));
+            await publish('launcher-stable','GhostRove Launcher · Stable','Підписаний індекс оновлення лаунчера №797 до №798.\n\nSigned launcher update index for build 797 to 798.',files.slice(3))
+          })().catch(e=>{console.error(String(e.message).split('?')[0],e.stack.split('\n').filter(l=>l.includes('[stdin]')).slice(-4));process.exitCode=1})
+          NODE
