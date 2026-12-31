@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == '4418079e7dddb5ced85b1d07b0da9b8b3e81b9fd' && github.ref == 'refs/heads/release/stable-10-cbd19199'
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == 'a40345abda833a252558affc8d98b526fdc03944' && github.ref == 'refs/heads/release/stable-10-cbd19199'
     runs-on: ubuntu-latest
     timeout-minutes: 145
     steps:
@@ -157,7 +157,7 @@ jobs:
             if(!found.length||found[0].draft){
              const active=await files(aliasRelease);
              a.equal(active.size,8);
-             for(const [n,digest,k] of [["ghostrove-index.json","sha256:043fc61e0bce7e9b19cf674a6d447c4ed043b74ae52d7c7d4a6fb9814879b073",978626522],["ghostrove-index.json.before-7","sha256:68007f4bb9ac0990cd098e5cc17685fc9b0f934e194929488c3ec0b5682822f4",894879989],["ghostrove-index.json.before-8","sha256:62be523d085ce05d1da5c95f0ae23d14aad6cabc008e90f1298266bfab3348a7",978156307],["ghostrove-index.json.before-10","sha256:062a4e5ea5bb1f2e11ac3e3c3b9e530d962bd82c8d1492f42689b49cc5d14f79",978404992],["ghostrove-index.sig","sha256:87241f7c31546e9b3bb9f21930dac6975c04b8485472d1991c8bcbd1baf7a223",978626612],["ghostrove-index.sig.before-7","sha256:556bd2d70ac335b373d66df097dd2e5154270b6a55155c77978ec2b921b5a365",894879987],["ghostrove-index.sig.before-8","sha256:64a39c216aeb35a9db15cc1625e83996126c75972d972ca01ea316863b999a43",978156389],["ghostrove-index.sig.before-10","sha256:a9235389e3b8cd45a56edb88453b8fd3691a721704ed995fb7e1c54f319d825f",978405107]])a(active.get(n)?.id===k&&active.get(n)?.sha===digest.slice(7));
+             for(const [n,digest,k] of [["ghostrove-index.json","sha256:043fc61e0bce7e9b19cf674a6d447c4ed043b74ae52d7c7d4a6fb9814879b073",978626522],["ghostrove-index.json.before-7","sha256:68007f4bb9ac0990cd098e5cc17685fc9b0f934e194929488c3ec0b5682822f4",894879989],["ghostrove-index.json.before-8","sha256:62be523d085ce05d1da5c95f0ae23d14aad6cabc008e90f1298266bfab3348a7",978156307],["ghostrove-index.json.before-9","sha256:062a4e5ea5bb1f2e11ac3e3c3b9e530d962bd82c8d1492f42689b49cc5d14f79",978404992],["ghostrove-index.sig","sha256:87241f7c31546e9b3bb9f21930dac6975c04b8485472d1991c8bcbd1baf7a223",978626612],["ghostrove-index.sig.before-7","sha256:556bd2d70ac335b373d66df097dd2e5154270b6a55155c77978ec2b921b5a365",894879987],["ghostrove-index.sig.before-8","sha256:64a39c216aeb35a9db15cc1625e83996126c75972d972ca01ea316863b999a43",978156389],["ghostrove-index.sig.before-9","sha256:a9235389e3b8cd45a56edb88453b8fd3691a721704ed995fb7e1c54f319d825f",978405107]])a(active.get(n)?.id===k&&active.get(n)?.sha===digest.slice(7));
             }
            }else a(parent.tag_name===tag&&parent.id===found[0]?.id&&!found[0].draft);
            const inventory=new Map([[names[0],expected],[names[1],proof]]);
