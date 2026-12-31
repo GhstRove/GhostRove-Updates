@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9' && github.ref == 'refs/heads/release/stable-9-043fc61e'
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == '22ce377272fe782b70097ae7c7a24f5e83a2c67d' && github.ref == 'refs/heads/release/stable-9-043fc61e'
     runs-on: ubuntu-latest
     timeout-minutes: 145
     steps:
@@ -104,12 +104,15 @@ jobs:
             const group=new Set();
             for(const {sha256:h,bytes} of m.manifest.files){
              a(hex(h)&&Number.isSafeInteger(bytes)&&bytes>=0&&bytes<=134217728);
-             a(map.get(h)?.sha===h&&map.get(h).size===bytes);
+             if(bytes===0){
+              a(h===hash(Buffer.alloc(0))&&!map.has(h));
+              a(m.manifest.files.filter(f=>f.sha256===h).every(f=>f.policy==='managed-marker'&&f.scope==='configs'&&/^protanki\/state\/[a-z_]+\.(component|plugin)$/.test(f.name)));
+             }else a(map.get(h)?.sha===h&&map.get(h).size===bytes);
              group.add(h);objects.set(h,bytes);
             }
             a(group.size&&group.size<=1024);
            }
-           a(map.size===objects.size+2&&map.size<=1000&&[...objects.values()].reduce((n,v)=>n+v,0)<=536870912);
+           a(objects.size===711&&objects.has(hash(Buffer.alloc(0)))&&map.size===712&&map.size<=1000&&[...objects.values()].reduce((n,v)=>n+v,0)<=536870912);
            console.log('Verified',ids.size,'IDs,',objects.size,'objects',APPROVAL);
            return [b,s];
           }
@@ -134,13 +137,16 @@ jobs:
            const parent=await github('latest'),aliasRelease=await github('tags/'+alias);
            a(!aliasRelease.draft&&!aliasRelease.prerelease&&!aliasRelease.immutable);
            const found=(await github('?per_page=100')).filter(x=>x.tag_name===tag);
-           a(found.length<=1);
-           if(!found.length){
-            a.equal(parent.tag_name,prior);
-            for(const r of [parent,aliasRelease]){
-             const m=await files(r);a(m.size===(r===parent?31:6)&&names.every((n,i)=>m.get(n)?.sha===old[i]));
+           a.equal(found.length,1);
+           a.equal(found[0].id,505462039);
+           if(parent.tag_name===prior){
+            const base=await files(parent);
+            a(base.size===31&&names.every((n,i)=>base.get(n)?.sha===old[i]));
+            if(found[0].draft){
+             const active=await files(aliasRelease);
+             a(active.size===6&&names.every((n,i)=>active.get(n)?.sha===old[i]&&active.get(n+'.before-8')?.sha===v7[i]&&active.get(n+'.before-7')?.sha===before[i]));
             }
-           }
+           }else a(parent.tag_name===tag&&parent.id===found[0].id&&!found[0].draft);
            const inventory=new Map([[names[0],expected],[names[1],proof]]);
            let offset=expected.length+proof.length;
            for(const pkg of index.packages)for(const file of pkg.manifest.files){
@@ -152,10 +158,12 @@ jobs:
             a.equal(b.length,file.bytes);a.equal(hash(b),h);offset+=file.bytes;inventory.set(h,b);
            }
            a.equal(offset,payload.length);a.equal(inventory.size,713);
-           const release=found[0]||await github('','POST',{tag_name:tag,target_commitish:source,
-            name:'GhostRove Stable 9 · 167 mods and variants · 2.4.2.2',
-            body:'WoT EU 2.4.2.2 · 167 позицій у 37 групах. Виберіть моди у GhostRove. Перелік авторів у розділі «Про проєкт». Перевірено доставку, без гарантії сумісності в бою.\n\n167 entries in 37 groups. Choose mods in GhostRove. See About for credits. Delivery verified, in-battle compatibility not guaranteed.\n\nCredits · GhostRove, ProTanki and contributors, Jove modpack, XVM, PMOD, OpenWG, Aslain, Pruszko, Frant, Ekspoint, phantasm, Poliroid, izeberg and authors listed in the catalog.',
-            draft:true,prerelease:false});
+           const empty=hash(Buffer.alloc(0));
+           const markers=index.packages.flatMap(m=>m.manifest.files.filter(f=>f.sha256===empty));
+           a.equal(markers.length,7);
+           a(markers.every(f=>f.bytes===0&&f.policy==='managed-marker'&&f.scope==='configs'&&/^protanki\/state\/[a-z_]+\.(component|plugin)$/.test(f.name)));
+           a.equal(inventory.get(empty).length,0);inventory.delete(empty);
+           const release=found[0];
            RID=String(id(release.id));console.log('Draft or existing release',RID);
            a.equal(release.tag_name,tag);a(!release.prerelease);
            const current=await files(release);
@@ -202,7 +210,8 @@ jobs:
            const done=m=>names.every((n,i)=>m.get(n)?.sha===next[i]);
            if(current===tag){a(done(initial)&&!candidate.draft);return}
            if(OP==='verify')return;
-           if(candidate.draft)await github(RID,'PATCH',{draft:false,make_latest:'false'});
+           if(candidate.draft)await github(RID,'PATCH',{draft:false,make_latest:'false',
+            body:'WoT EU 2.4.2.2 · 167 позицій, 37 груп. Для повного складу потрібен інсталятор №787. Автори в розділі «Про проєкт». Сумісність у бою не перевірено.\n\n167 entries in 37 groups. Use installer #787 for all entries. See About for credits. In-battle compatibility untested.\n\nCredits · GhostRove, ProTanki and contributors, Jove modpack, XVM, PMOD, OpenWG, Aslain, Pruszko, Frant, Ekspoint, phantasm, Poliroid, izeberg and authors listed in the catalog.'});
            const released=await github('tags/'+tag);a(!released.draft);await verified(released);
            a.equal(await head(),prior);
            for(const [i,name] of names.entries()){
