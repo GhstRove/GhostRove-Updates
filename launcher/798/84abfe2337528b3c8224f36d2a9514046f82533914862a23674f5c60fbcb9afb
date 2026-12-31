@@ -1,0 +1,270 @@
+'use strict';
+window.mountUpdates=function mountUpdates(api){
+ clearTimeout(updateTimer);
+ const doc=document,room=$('updates'),frame=room.closest('.window'),nav=doc.querySelector('.nav [data-page="updates"]');
+ const t=(uk,en)=>currentLang==='uk'?uk:en;
+ const make=(tag,cls='',text='')=>{const x=doc.createElement(tag);x.className=cls;x.textContent=text;return x};
+ const add=(p,...children)=>{p.append(...children);return p};
+ const glyph={
+  mods:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+  clock:'M3 11a9 9 0 1 1 2.4 7M3 5v6h6M12 7v5l3 2',
+  ok:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0M7.5 12l3 3 6-6',
+  warn:'M10.6 4a1.6 1.6 0 0 1 2.8 0l8.1 14a1.6 1.6 0 0 1-1.4 2.4H3.9A1.6 1.6 0 0 1 2.5 18zM12 9v4m0 3v.3',
+  arrow:'M6 18 18 6M7 6h11v11',back:'M21 12H3m7-7-7 7 7 7',close:'M5 5l14 14M19 5 5 19',
+  refresh:'M21 4v6h-6M3 20v-6h6M4 9a8.4 8.4 0 0 1 14-3l3 4M20 15a8.4 8.4 0 0 1-14 3l-3-4',
+  download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'
+ };
+ function icon(name,cl=''){
+  const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg'),d=doc.createElementNS(svg.namespaceURI,name==='launcher'?'use':'path');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','up-svg '+cl);svg.setAttribute('aria-hidden',true);
+  if(name==='launcher')d.setAttribute('href','#ghostrove-mark');
+  else d.setAttribute('d',glyph[name]);
+  svg.append(d);return svg;
+ }
+ const button=(cls,fn)=>{const b=make('button',cls);b.type='button';b.onclick=fn;return b};
+ const label=(el,text)=>{el.title=text;el.setAttribute('aria-label',text)};
+ const kinds=['launcher','mods'],states={},publicReleases=[{version:'№798',date:Date.UTC(2026,11,31,12),
+  uk:'У картці та вікні оновлення видно номери збірок GhostRove.',
+  en:'The update card and confirmation window now show GhostRove build numbers.'}];
+ let active='',operation='',focusBack=null,built='',release='',epoch=0;
+ const title=make('h1'),grid=make('div','up-grid'),body=make('div','up-body'),back=button('up-back',()=>page('home'));
+ const scene=make('img','up-scene');scene.alt='';scene.draggable=false;scene.decoding='async';
+ const radio=icon('launcher','up-radio');radio.style.visibility='hidden';
+ scene.addEventListener('load',()=>radio.style.visibility='visible',{once:true});
+ room.classList.add('uplink');room.replaceChildren(add(make('div','up-art'),scene,radio),add(body,add(make('div','up-column'),title,grid,back)));
+ const dialog=make('dialog');dialog.id='upModal';dialog.setAttribute('aria-labelledby','upCaption');doc.body.append(dialog);
+ const pane=make('section','up-card'),scroll=make('div','up-scroll'),caption=make('h2'),sub=make('p'),head=make('div','up-head');
+ caption.id='upCaption';scroll.tabIndex=0;
+ const close=button('up-close',()=>dialog.close()),sum=make('div','up-total up-split'),actions=make('div','up-actions');
+ const cancel=button('up-button',()=>dialog.close()),accept=button('up-button up-primary',approve);accept.id='upAccept';
+ close.append(icon('close'));dialog.append(add(pane,head,scroll,sum,add(actions,cancel,accept)));
+ dialog.addEventListener('cancel',e=>{if(operation)e.preventDefault()});
+ dialog.addEventListener('close',()=>{active='';if(focusBack?.isConnected&&!focusBack.disabled)focusBack.focus({preventScroll:true});focusBack=null});
+ dialog.addEventListener('keydown',e=>{
+  if(e.key!=='Tab')return;
+  const controls=[...dialog.querySelectorAll('button:not(:disabled),summary,[tabindex="0"]')].filter(b=>b.getClientRects().length);
+  const first=controls[0],last=controls.at(-1);
+  if(doc.activeElement===(e.shiftKey?first:last)){e.preventDefault();(e.shiftKey?last:first)?.focus()}
+ });
+ for(const kind of kinds){
+  const l=kind==='launcher',card=make('article','up-card up-panel'),name=make('h2'),version=make('p'),status=make('div','up-state');
+  const main=button('up-button up-main',()=>states[kind].offer?open(kind,false,main):check(kind));
+  const repeat=button('up-button up-again',()=>check(kind)),auto=make('input'),text=make('span');
+  card.id='up-'+kind;main.id=l?'launcherCheck':'checkUpdates';auto.id=l?'launcherAuto':'modsAuto';auto.type='checkbox';auto.role='switch';
+  auto.disabled=l;status.id=l?'launcherResult':'updateResult';status.setAttribute('aria-live','polite');
+  if(!l)try{auto.checked=localStorage.getItem('ghostrove.autoCheckMods')!=='off'}catch{}
+  auto.onchange=async()=>{
+   auto.disabled=true;
+   try{
+    if(l){const r=await api.launcher({mode:'set',value:auto.checked});auto.checked=r.auto}
+    else localStorage.setItem('ghostrove.autoCheckMods',auto.checked?'on':'off');
+   }catch{auto.checked=!auto.checked;states[kind].phase='prefs';paint()}
+   finally{auto.disabled=false}
+  };
+  grid.append(add(card,add(make('div','up-head'),icon(kind),add(make('div'),name,version)),status,add(make('div','up-actions'),main,repeat),add(make('label','up-switch'),text,auto)));
+  states[kind]={name,version,status,main,repeat,text,auto,phase:'initial',last:0,seq:0,kind};
+ }
+ const historyTitle=make('h2'),historyInfo=make('p'),historyBtn=button('up-button',()=>open('history',false,historyBtn));
+ grid.append(add(make('article','up-card up-history'),add(make('div'),add(make('div','up-head'),icon('clock'),historyTitle),historyInfo),historyBtn));
+ const foot=$('buildLabel');foot.removeAttribute('data-key');$('buildStage')?.remove();
+ const pref=$('closePreference');
+ if(pref){pref.hidden=true;pref.style.display='none'}
+ function errors(){
+  return {
+   offline:[t('Немає з’єднання','You’re offline'),t('Перевірте мережу й спробуйте ще раз.','Check your connection and try again.')],
+   server:[t('Сервер недоступний','Server unavailable'),t('Спробуйте пізніше.','Try again later.')],
+   client:[t('Клієнт не визначено','Client not detected'),t('Перевірте шлях у налаштуваннях.','Check the path in Settings.')],
+   incompatible:[t('Версія не підтримується','Unsupported version'),t('Перевірте версію клієнта й лаунчера.','Check your game and launcher versions.')],
+   running:[t('Гра запущена','The game is running'),t('Закрийте гру й повторіть перевірку.','Close the game and check again.')],
+   space:[t('Недостатньо місця','Not enough space'),t('Звільніть місце на диску й повторіть.','Free some disk space and retry.')],
+   recalled:[t('Пакет відкликано','Package withdrawn'),t('Перевірте стан файлів у діагностиці.','Review the files in Diagnostics.')],
+   invalid:[t('Перевірка не вдалася','Check failed'),t('Повторіть перевірку.','Please check again.')],
+   conflict:[t('Файли потребують уваги','Files need review'),t('Перегляньте діагностику модів.','Check mod diagnostics.')],
+   recovery:[t('Операцію перервано','Operation interrupted'),t('Перезапустіть лаунчер для відновлення.','Restart the launcher for recovery.')],
+   busy:[t('Триває інша операція','Another operation is active'),t('Дочекайтеся завершення.','Wait for it to finish.')],
+   changed:[t('Дані змінилися','Details changed'),t('Оновіть огляд і підтвердьте новий план.','Check again and review the new plan.')],
+   prefs:[t('Вибір не збережено','Preference not saved'),t('Спробуйте ще раз.','Please try again.')]
+  };
+ }
+ const time=stamp=>{
+  const d=new Date(stamp),fmt=currentLang==='uk'?'uk-UA':'en-GB';
+  return d.toDateString()===new Date().toDateString()?t('сьогодні о ','today at ')+d.toLocaleTimeString(fmt,{hour:'2-digit',minute:'2-digit'}):d.toLocaleString(fmt,{dateStyle:'short',timeStyle:'short'});
+ };
+ const name=id=>window.ghostroveModDisplayName?.(id)||t('Мод із каталогу','Catalog mod');
+ const count=n=>t('Доступні оновлення · '+n,n+' update'+(n===1?'':'s')+' available');
+ const fmt=n=>grBytes(n,currentLang,2);
+ const lastText=(x,stale)=>!x.last?'':(stale?t('Попередні дані застаріли · ','Previous result is stale · '):t('Перевірено ','Checked '))+time(x.last);
+ const patch=()=>window.ghostroveGameVersion?.version||window.ghostroveHomeStatus?.version?.version;
+ const empty=()=>t('Тут з’являться зміни після першого публічного релізу.','Changes will appear here after the first public release.');
+ const buildLabel=(name,id)=>[name,id?'№'+id:''].filter(Boolean).join(' · ')||'—';
+ const historyLabel=r=>r.version+'  ·  '+new Date(r.date).toLocaleDateString(currentLang==='uk'?'uk-UA':'en-GB');
+ function draw(x){
+  const {kind,status,main,repeat,phase,offer:o}=x,l=kind==='launcher',checking=phase==='checking',err=errors()[phase];
+  const checkText=l?t('Перевірити GhostRove','Check GhostRove'):t('Перевірити моди','Check mods');
+  x.name.textContent=l?t('Лаунчер GhostRove','GhostRove launcher'):t('Оновлення модів','Mod updates');
+  x.version.textContent=l?t('Версія ','Version ')+buildLabel(release,built):'World of Tanks '+(x.patch||patch()||'—');
+  x.text.textContent=t('Перевіряти при запуску','Check on startup');
+  let msg=t('Ще не перевірено','Not checked yet'),note='',mark='clock',cl='';
+  if(o){
+   mark='download';cl='up-warn';
+   msg=l?o.nextBuild?t('Доступна версія ','Version available · ')+buildLabel(o.next,o.nextBuild):t('Нова версія GhostRove','New GhostRove version'):o.items.length?count(o.items.length):t('Новий каталог','New catalog');
+   note=o.total?t('До завантаження · ','Download · ')+fmt(o.total):o.catalog?t('Потрібен перезапуск','Restart required'):t('Усі файли вже є локально','All files available locally');
+  }else if(checking)msg=t('Перевіряємо…','Checking…');
+  else if(err){[msg,note]=err;mark='warn';cl='up-warn'}
+  else if(phase==='current'||phase==='success'){
+   msg=phase==='success'?l?t('GhostRove оновлено','GhostRove updated'):t('Моди оновлено','Mods updated'):l?t('Остання версія','Up to date'):t('Оновлень немає','No updates');
+   mark='ok';cl='up-ok';
+  }else if(phase==='restart'||phase==='ready'){
+   msg=t('Потрібен перезапуск','Restart required');note=t('Після перезапуску перевірте оновлення.','Check again after restarting.');mark='refresh';
+  }else if(phase==='cancelled')msg=t('Оновлення скасовано','Update cancelled');
+  const line=add(make('div','up-status'),icon(mark,cl),make('span','',msg));
+  status.replaceChildren(line);
+  if(note)status.append(make('p','up-note',note));
+  if(x.last)status.append(make('p','up-meta',lastText(x,!!err||phase==='cancelled')));
+  if(o){
+   const details=button('up-link',()=>open(kind,true,details));
+   details.append(t('Переглянути зміни','View changes'),icon('arrow'));status.append(details);
+  }
+  main.classList.toggle('up-primary',!!o);
+  main.replaceChildren(...(o?[o.status==='platform'?t('Переглянути вимоги','View requirements'):o.catalog?t('Оновити каталог','Update catalog'):l?t('Оновити GhostRove','Update GhostRove'):t('Оновити моди','Update mods')]:[icon('refresh'),checkText]));
+  main.disabled=checking||phase==='ready'||phase==='restart'||!!operation;repeat.hidden=!o;repeat.disabled=!!operation;
+  label(repeat,checkText);repeat.replaceChildren(icon('refresh'));
+ }
+ function paint(){
+  title.textContent=t('Оновлення','Updates');back.replaceChildren(icon('back'),t('На головну','Home'));
+  foot.textContent=t('Лаунчер GhostRove','GhostRove launcher');$('buildNumber').textContent=built?'№'+built:'—';
+  for(const k of kinds)draw(states[k]);
+  const offered=kinds.some(k=>states[k].dot);
+  grid.classList.toggle('has-description',kinds.some(k=>states[k].offer||errors()[states[k].phase]));
+  nav.toggleAttribute('data-offer',offered);
+  nav.setAttribute('aria-label',title.textContent+(nav.hasAttribute('data-offer')?t(' · доступні оновлення',' · updates available'):''));
+  historyTitle.textContent=t('Історія оновлень','Update history');
+  historyInfo.textContent=publicReleases.length?historyLabel(publicReleases[0])+' · '+publicReleases[0][currentLang]:empty();
+  historyBtn.replaceChildren(t('Уся історія','Full history'),icon('arrow'));
+ }
+ function invalidate(reason='initial'){
+  const m=states.mods;++epoch;++m.seq;m.offer=null;m.last=0;m.patch=null;m.dot=false;m.phase=reason;
+  if(active==='mods'&&!operation)dialog.close();paint();
+ }
+ async function check(kind){
+  const x=states[kind];if(operation||x.phase==='checking')return;
+  const seq=++x.seq,start=epoch,version=patch();
+  x.phase='checking';x.offer=null;draw(x);
+  try{
+   const r=kind==='launcher'?await api.launcher({mode:'inspect'}):await api.reviewUpdates();
+   if(x.seq!==seq||kind==='mods'&&start!==epoch)return;
+   if(kind==='mods'&&version&&patch()&&version!==patch())return invalidate('changed');
+   x.phase=r.status;
+   if(['current','available','catalog','platform'].includes(r.status)){
+    x.last=Date.now();x.patch=r.patch;x.offer=r.status==='current'?null:r;x.dot=!!x.offer;
+   }else if(!errors()[x.phase])x.phase='invalid';
+  }catch{if(x.seq===seq)x.phase='invalid'}
+  finally{if(x.seq===seq)paint()}
+ }
+ function open(kind,expanded,trigger){
+  if(dialog.open||operation)return;
+  active=kind;focusBack=trigger;
+  const history=kind==='history',l=kind==='launcher',x=states[kind],o=x?.offer;
+  caption.textContent=history?historyTitle.textContent:l?t('Оновлення GhostRove','GhostRove update'):t('Оновлення модів','Mod updates');
+  sub.textContent=history?'':l?t('Версія ','Version ')+buildLabel(release,built)+' → '+buildLabel(o.next,o.nextBuild):'World of Tanks '+o.patch+' · '+t('Модів — ','Mods · ')+o.items.length;
+  sub.hidden=history;label(close,t('Закрити','Close'));close.hidden=false;
+  head.replaceChildren(icon(history?'clock':kind),add(make('div'),caption,sub),close);
+  cancel.textContent=history||o?.status==='platform'?t('Закрити','Close'):t('Скасувати','Cancel');cancel.disabled=false;cancel.onclick=()=>dialog.close();
+  sum.hidden=history;accept.hidden=history||o?.status==='platform';accept.disabled=false;accept.dataset.kind=kind;
+  scroll.replaceChildren();
+  const info=text=>scroll.append(make('p','up-info',text));
+  if(history){
+   if(!publicReleases.length)info(empty());
+   for(const r of publicReleases)scroll.append(add(make('section','up-row'),make('h3','',historyLabel(r)),make('p','',r[currentLang])));
+  }else{
+   if(l){
+    info(o.notes?.[currentLang]||t('Опис змін не надано.','No change notes provided.'));
+    info(o.status==='platform'?t('Потрібен окремий перевірений інсталятор платформи.','A separate verified platform installer is required.'):t('Після завантаження GhostRove перезапуститься й перевірить запуск.','GhostRove will restart after downloading and check the new build.'));
+   }else{
+    const notes=[];
+    const toggle=button('up-toggle',()=>{expanded=!expanded;showNotes()});
+    function showNotes(){
+     toggle.setAttribute('aria-expanded',String(expanded));
+     toggle.textContent=expanded?t('Згорнути описи ↑','Hide details ↑'):t('Що змінилося ↓','What changed ↓');
+     for(const p of notes)p.hidden=!expanded;
+    }
+    if(o.items.length)scroll.append(toggle);
+    for(const item of o.items){
+     const row=make('section','up-row');
+     row.append(add(make('div','up-split'),make('h3','',name(item.id)),make('span','',fmt(item.bytes))));
+     if(item.dependencies?.length)row.append(make('p','',t('Спільні файли · ','Shared files · ')+item.dependencies.map(name).join(', ')));
+     scroll.append(row);
+     const p=make('p','',item.notes?.[currentLang]||t('Опис змін не надано.','No change notes provided.'));
+     notes.push(p);row.append(p);
+    }
+    if(o.items.length){
+     showNotes();
+     const facts=make('div','up-facts');
+     for(const text of [t('Гру закрито','Game closed'),t('Місця достатньо','Enough space')])facts.append(add(make('span'),icon('ok','up-ok'),text));
+     scroll.append(facts);
+     info(t('Орієнтовно потрібно на диску · ','Estimated disk space · ')+fmt(o.required)+t('. Спільні файли враховано один раз.','. Shared files are counted once.'));
+     info(o.backup?t('Перед заміною GhostRove збереже попередні файли для відкату.','GhostRove will back up the previous files before replacing them.'):t('Заміна наявних файлів не запланована.','No existing files will be replaced.'));
+    }
+    if(o.catalog)info(t('Спочатку оновіть підписаний каталог і перезапустіть GhostRove. Потім перевірте моди й підтвердьте встановлення.','Refresh the signed catalog and restart GhostRove first. Then check mods and confirm installation.'));
+   }
+   sum.replaceChildren(make('span','',o.catalog?t('Пакети після перезапуску','Packages after restart'):t('До завантаження','To download')),make('span','',fmt(o.total)));
+   accept.textContent=o.catalog?t('Оновити каталог','Update catalog'):o.total?l?t('Завантажити й перезапустити','Download and restart'):t('Завантажити й оновити','Download and update'):t('Встановити','Install');
+  }
+  dialog.showModal();scroll.scrollTop=0;cancel.focus({preventScroll:true});
+ }
+ function progress(p){
+  if(!operation||operation!==p.kind)return;
+  const texts={catalog:t('Оновлюємо каталог…','Updating catalog…'),download:t('Завантаження…','Downloading…'),verify:t('Перевіряємо файли…','Verifying files…'),install:t('Установлюємо оновлення…','Installing updates…')};
+  const line=make('p','up-info',texts[p.phase]||texts.verify),meter=make('progress');
+  line.role='status';meter.setAttribute('aria-label',line.textContent);
+  if(p.total>0&&p.phase==='download'){meter.max=p.total;meter.value=p.completed||0;line.append('  '+fmt(p.completed||0)+' / '+fmt(p.total))}
+  scroll.replaceChildren(line,meter);
+  cancel.hidden=!(p.cancellable&&p.kind==='mods');
+  cancel.onclick=()=>{cancel.disabled=true;void api.cancelPackages()};
+ }
+ async function approve(){
+  if(!active||operation||!states[active]?.offer)return;
+  const kind=active,x=states[kind],o=x.offer;
+  operation=kind;window.grUpdatingMods=kind==='mods';
+  accept.disabled=true;accept.hidden=close.hidden=sum.hidden=true;
+  progress({kind,phase:'verify'});scroll.focus();
+  let r;
+  try{r=await api.acceptUpdate(kind,o.token)}catch{r={status:'busy'}}
+  finally{operation='';window.grUpdatingMods=false;cancel.hidden=false}
+  dialog.close();x.offer=null;x.phase=r.status;
+  if(['success','ready','restart'].includes(r.status))x.dot=false;
+  if(kind==='mods'&&r.status!=='restart'){
+   try{await window.ghostroveReadModStatus?.(true)}catch{}
+  }
+  paint();x.main.focus({preventScroll:true});
+ }
+ api.onPackages?.(p=>{if(window.grUpdatingMods)progress({...p,kind:'mods',phase:p.done?'verify':'download',cancellable:!p.done})});
+ api.onUpdate?.(p=>{if(p.phase==='invalidate'){if(!operation)invalidate();return}progress(p)});
+ api.onBattleProcess?.(p=>{if(!operation&&(p==='running'||p?.updates||p==='closed'&&states.mods.phase==='running'))invalidate(p==='running'?'running':p==='closed'?'initial':'changed')});
+ window.ghostroveUpdateVersion=v=>{
+  const m=states.mods;
+  if(!operation&&m.patch&&m.patch!==v?.version)invalidate(v?.version?'changed':'client');
+ };
+ function warmScene(){
+  if(scene.hasAttribute('src'))return;
+  scene.src='uplink.webp';
+  void scene.decode().catch(()=>{});
+  void doc.fonts.load('400 16px GRInter').catch(()=>{});
+ }
+ nav.addEventListener('pointerenter',warmScene,{once:true});
+ nav.addEventListener('focus',warmScene,{once:true});
+ setTimeout(()=>requestIdleCallback(()=>{if(!doc.hidden&&!doc.getElementById('home')?.classList.contains('quiet'))warmScene()}),1450);
+ const before=page;
+ page=function(k){
+  before(k);frame.classList.toggle('in-uplink',!room.hidden);
+  if(!room.hidden){warmScene();body.scrollTop=0;paint()}
+ };
+ renderUpdate=paint;
+ paint();
+ api.launcher?.({mode:'get'}).then(r=>{
+  built=r.version;release=r.release;if(r.updated&&states.launcher.phase==='initial')states.launcher.phase='success';states.launcher.auto.checked=!!r.auto;states.launcher.auto.disabled=false;paint();
+  if(r.auto)setTimeout(()=>{if(states.launcher.phase==='initial')void check('launcher')},650);
+ }).catch(()=>{states.launcher.phase='invalid';paint()});
+ setTimeout(()=>{if(states.mods.auto.checked&&states.mods.phase==='initial')void check('mods')},1100);
+};
+
