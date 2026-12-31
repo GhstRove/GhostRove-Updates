@@ -1,0 +1,121 @@
+'use strict';
+const {randomUUID}=require('node:crypto');
+const {fault}=require('./update-review.cjs');
+function session({host,root,installation,check,progress}){
+ let current=null,pending=null,generation=0,download=null;
+ const invalidate=()=>{generation++;current=null};
+ async function inspect(){
+  if(pending)return pending;
+  current=null;const seq=++generation;
+  pending=(async()=>{
+   const remote=await check();
+   const plan=await host.reviewUpdates(remote);
+   if(seq!==generation)throw Error('Update context changed');
+   const token=randomUUID();
+   current={plan,token,seq};
+   const {patch,items,total,required,backup,catalog}=plan;
+   return {status:items.length?'available':catalog?'catalog':'current',token,patch,items,total,required,backup,catalog,noticeExpiry:remote?.index?.expires};
+  })().finally(()=>pending=null);
+  return pending;
+ }
+ async function apply(token){
+  const prior=current;current=null;
+  if(!prior||prior.token!==token||prior.seq!==generation)throw Error('Update plan changed');
+  const remote=await check();
+  const plan=await host.reviewUpdates(remote);
+  if(prior.seq!==generation||plan.context!==prior.plan.context)throw Error('Update plan changed');
+  if(plan.catalog){
+   if(!remote||!host.prepareOnlineSupply)throw Error('Incompatible catalog');
+   progress({phase:'catalog'});
+   const result=await host.prepareOnlineSupply({hash:remote.hash,sequence:remote.index.sequence});
+   if(!result.restartRequired)throw Error('Catalog changed');
+   return {status:'restart'};
+  }
+  if(!plan.targets.length)throw Error('Nothing to apply');
+  progress({phase:plan.total?'download':'verify',total:plan.total,completed:0});
+  download=plan;
+  try{await host.prepareReviewedGroup(plan.targets)}
+  finally{download=null}
+  progress({phase:'verify'});
+  const staged=await host.reviewUpdates(remote);
+  if(prior.seq!==generation||staged.identity!==plan.identity||staged.total!==0)throw Error('Prepared plan changed');
+  progress({phase:'install'});
+  const result=await require('./integration-routes.cjs').applyReviewedUpdates(installation,root,plan.targets);
+  if(!result.ok)return {status:result.reason??'conflict',completed:result.completed.length};
+  return {status:'success',completed:result.completed.length};
+ }
+ // A trusted modal click covers this exact set of missing blobs once.
+ // All other operations retain the native download question.
+ function reviewedDownload(q){
+  if(!download)return null;
+  const d=download;
+  if(q.total!==d.total||d.sequence!==q.sequence||d.patch!==q.patch||q.transfer!==d.transfer||
+     !q.ids.every(id=>d.targets.some(t=>t.id===id)))throw Error('Transfer plan changed');
+  download=null;return true;
+ }
+ return {inspect,apply,invalidate,reviewedDownload};
+}
+async function safe(action){
+ try{return await action()}catch(e){return {status:fault(e)}}
+}
+module.exports={session,safe};
+
+
+// Main process only. A hint has no authority to download or approve anything.
+// One public client at a time. No raw paths, credentials, titles or network data.
+function noticeBoard({home,root,patch,stable}) {
+ const p=require('node:path'),U=require('../launcher-update.cjs');
+ const ttl=6*3600000, entries={launcher:null,mods:null},seq={launcher:0,mods:0};
+ const disabled={clear(){},inspect:async(k,action)=>action()};
+ let file,client;
+ try{
+  const base=U.dir(p.join(U.dir(home),'GhostRove-Stable'));
+  if(JSON.parse(U.read(p.join(base,'gr-public-install.json'),128)).edition!=='public-a04')return disabled;
+  file=p.join(base,'hangar-notice-v1.txt');
+  client=U.hash(p.normalize(root).replace(/[\\]+$/,'').toLowerCase());
+ }catch{return disabled}
+ const supported=stable&&patch==='2.4.2.2';
+ function save(){
+  try{
+   const now=Date.now(),times=['launcher','mods'].map(k=>{
+    const e=entries[k];return e&&e.at<=now&&e.until>now?e.until:0
+   });
+   const old=U.optional(file,512);
+   if(!times.some(Boolean)&&!old)return;
+   const row=['GR1',client,patch,now,...times].join('|');
+   U.put(file,row+'|'+U.hash(row))
+  }catch{/* A read-only or unsafe notice store never blocks a launcher operation. */}
+ }
+ function clear(k){
+  for(const key of k?[k]:['launcher','mods']){++seq[key];entries[key]=null}
+  save()
+ }
+ clear();
+ async function inspect(k,action){
+  clear(k);
+  const id=seq[k],at=Date.now(),r=await action();
+  if(!supported||seq[k]!==id||r?.status!=='available'||!r.token)return r;
+  try{
+   let expires;
+   if(k==='launcher'){
+    if(!Number.isSafeInteger(r.nextBuild))return r;
+    const install=p.dirname(__dirname);
+    const e=JSON.parse(U.read(p.join(U.dir(p.join(install,'.gr-launcher')),'offer-'+r.nextBuild),600000));
+    const m=U.verify(e);
+    if(m.version!==r.nextBuild||m.base!==require('./launcher-build.json').version||m.issued>at)return r;
+    expires=m.expires;
+   }else{
+    if(r.patch!==patch||!Array.isArray(r.items)||!r.items.length)return r;
+    expires=r.noticeExpiry
+   }
+   if(Number.isSafeInteger(expires)&&expires>Date.now()){
+    const until=Math.min(expires,at+ttl);
+    entries[k]={at,until};save();
+    return {...r,noticeExpiry:until}
+   }
+  }catch{/* Missing signed evidence is not a new notification. */}
+  return r
+ }
+ return {clear,inspect}
+}
+module.exports.noticeBoard=noticeBoard;

@@ -1,0 +1,506 @@
+'use strict';
+const {app,BrowserWindow,ipcMain,dialog,session,screen}=require('electron');
+const os=require('node:os'),fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
+const {createIntegrationRoutes}=require('./integration-routes.cjs');
+const openLicenses=require('./project-licenses.cjs')(require('electron').shell);
+const fullCleanupPilot=process.argv.includes('--gr-client-cleanup-pilot'),configurationPilot=fullCleanupPilot;
+if(process.argv.includes('--gr-launcher-health')){
+ // Use only a dedicated probe directory before Electron opens its first session.
+ const scratch=app.commandLine.getSwitchValue('user-data-dir');
+ if(!path.isAbsolute(scratch)||!/^probe-[a-z0-9-]+$/i.test(path.basename(scratch))||fs.realpathSync(scratch)!==scratch)throw Error('Invalid launcher health profile');
+ app.setPath('userData',scratch);app.setPath('sessionData',scratch);
+ app.whenReady().then(async()=>{
+  const build=require('./launcher-build.json');
+  require('./online-transport.cjs');require('./online-cards.cjs');require('./integration-shared.cjs');
+  require('./first-catalog.cjs');require('./update-session.cjs');
+  session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_e,cb)=>cb({cancel:true}));
+  // Explicitly unavailable services: the probe never constructs the real game host.
+  for(const name of ['find','window','real-maintenance','real-status'])
+   ipcMain.handle('gr:'+name,()=>({ok:false,readOnly:true}));
+  const w=new BrowserWindow({show:false,webPreferences:{devTools:false,sandbox:true,nodeIntegration:false,contextIsolation:true,preload:path.join(__dirname,'preload.cjs')}});
+  let bad=false;w.webContents.on('preload-error',()=>bad=true);
+  w.webContents.on('did-fail-load',()=>bad=true);
+  await w.loadFile(path.join(__dirname,'index.html'));
+  if(bad||!await w.webContents.executeJavaScript("!!(window.ghostroveNative && document.getElementById('checkUpdates') && typeof renderUpdate==='function')"))throw Error('UI health failed');
+  if(build.version>=679){
+   const ok=await w.webContents.executeJavaScript("(async()=>{const im=new Image();im.src='uplink.webp';await im.decode().catch(()=>{throw Error('Uplink decode')});const font=new FontFace('InterCheck','url(InterVariable.woff2)');await font.load().catch(()=>{throw Error('Inter decode')});return im.naturalWidth>0&&font.status==='loaded'})()");
+   if(!ok)throw Error('Scene decode failed');
+   if(build.version>=683&&!await w.webContents.executeJavaScript(`(async()=>{
+    const img=new Image();img.src=getComputedStyle(document.documentElement).getPropertyValue('--gr-depot').trim().slice(4,-1).replaceAll('"','');
+    await img.decode().catch(()=>{throw Error('Depot decode')});return img.naturalWidth===1730&&img.naturalHeight===909
+   })()`))throw Error('Library scene unavailable');
+   if(build.version>=682&&!await w.webContents.executeJavaScript(`(async()=>{
+    const style=getComputedStyle(document.documentElement).getPropertyValue('--gr-dog-tag').trim();
+    const img=new Image();img.src=style.slice(4,-1).replaceAll('"','');await img.decode().catch(()=>{throw Error('Tag decode')});
+    return img.naturalWidth===640&&img.naturalHeight===960;
+   })()`))throw Error('Profile image unavailable');
+  }
+  const list=path.join(scratch,'media.json');
+  if(fs.existsSync(list)){
+   const media=JSON.parse(fs.readFileSync(list,'utf8'));
+   for(const n of media){
+    if(n==='source/Inter-OFL.txt')continue;
+    if(!/^source\/(?:[\w-]+\/)*[\w-]+\.(?:png|webp|jpe?g|svg|woff2)$/.test(n))throw Error('Unsafe resource path');
+    const url=pathToFileURL(path.join(__dirname,n.slice(7))).href;
+    const ok=await w.webContents.executeJavaScript('('+String(async url=>{
+     if(url.endsWith('.woff2'))return (await new FontFace('Probe','url("'+url+'")').load()).status==='loaded';
+     const img=new Image();img.src=url;
+     await img.decode();
+     const valid=img.naturalWidth>0&&img.naturalHeight>0&&img.naturalWidth<=4096&&img.naturalHeight<=4096;
+     img.removeAttribute('src');return valid
+    })+')('+JSON.stringify(url)+')').catch(()=>{throw Error('Resource decode failed: '+n)});
+    if(!ok||bad)throw Error('Media health failed: '+n)
+   }
+   console.log('GR_MEDIA_OK '+media.length)
+  }
+  console.log('GR_HEALTH_OK '+build.version);app.exit(0)
+ }).catch(e=>{console.error(e?.message||String(e));app.exit(1)});
+}else if(fullCleanupPilot){
+ if(process.platform!=='win32'||process.arch!=='x64'||process.versions.electron!=='45.6.1'||process.argv.filter(x=>x.startsWith('--gr-')).join(' ')!=='--gr-client-cleanup-pilot'||!configurationPilot||!fullCleanupPilot||process.env.GR466_PERSONAL_ALPHA!=='YES'){console.error('Invalid personal Alpha mode; use the verified launcher');app.exit(1);}else{
+  const launcherHost=require('../launcher-host.cjs');
+  launcherHost.activity();
+  const front=require('./first-catalog.cjs'),mode=process.env.GR_ENTRY;
+  const route=front.entry(fs.realpathSync(app.getPath('appData')),mode);
+  if(mode==='prior-prepare'||mode==='prior-connect')require('./prior.cjs').start(mode,front);
+  else if(route==='setup'||route==='home')front.start(route);
+  else{
+  const clients=require('./client-switch.cjs'),choice=clients.begin(fs.realpathSync(app.getPath('appData')),process.env);
+  const {profile}=choice;
+  const gate=require('./transaction-core/recovery-admission.cjs');
+  // Same synchronous admission, including the protected challenge. On
+  // failure a long profile needs context before Electron exits.
+  let admission;
+  try{admission=require('./service-events.cjs').prepareProfile(profile);}
+  catch(e){
+   console.error('A01: protected profile preparation stopped');
+   const hint=require('./service-events.cjs').profileHelp(profile,e);
+   dialog.showErrorBox('GhostRove',gate.help+hint);app.exit(1);throw e;
+  }
+  const start=performance.now();
+  const phase=name=>console.log(JSON.stringify({pilot:'startup',phase:name,ms:Math.round(performance.now()-start)}));
+  let switchTarget=null,connected=false,accepted=false;
+  app.setPath('userData',profile);app.setPath('sessionData',profile);
+  if(!app.requestSingleInstanceLock()){console.log('GhostRove already running; duplicate launch ignored');app.exit(0);}else app.whenReady().then(async()=>{
+   await admission.open();
+   const core=require('./transaction-core/cleanup-directory-sync.cjs');
+   const vault=require('./transaction-core/cleanup-host-key-vault.cjs'),protector=vault.windowsProtector();
+   await vault.verifyProtectorReady(protector);
+   phase('protector');const savedRoot=await core.savedClientRoot(profile,protector);
+   const snapshot=require('./integration-client-context.cjs').snapshot;
+   let root=await choice.resolve(savedRoot,snapshot),opening=null;
+   if(route==='connect'&&root!==null)throw Error('Client session changed. Reopen GhostRove.');
+   if(root===null&&route==='connect'){
+    const picked=await require('./first-game.cjs').create(front.storage().base).saved();
+    if(!picked)throw Error('Папку гри змінено. Відкрий GhostRove ще раз. / Game folder changed. Reopen GhostRove.');
+    opening=await require('./prior.cjs').opening(mode,front.storage(),picked,profile);
+    root=picked.root;
+   }
+   if(root===null){
+    const picked=await dialog.showOpenDialog({title:'GhostRove — оберіть клієнт WoT',properties:['openDirectory']});
+    if(picked.canceled||picked.filePaths.length!==1){console.log('Client selection cancelled');return;}
+    root=picked.filePaths[0];
+   }
+   const patch=(await require('./integration-client-context.cjs').snapshot(root)).version.patch;
+   if(savedRoot===null&&!opening){
+    const backup=await dialog.showMessageBox({type:'warning',title:'GhostRove',message:'Підтвердь резервну копію модів перед підключенням. / Confirm your mod backup before connecting.',detail:root+'\nПеред підключенням створіть окрему копію папок mods і res_mods поза грою та збережіть існуючі резерви і службовий профіль. Вимкніть WoT, Game Center та інші GhostRove. Перевірку реального знеструмлення ще не проведено. Підключення може відновити перервані транзакції. / Back up mods and res_mods outside the game; keep existing backups and service profile. Close WoT, Game Center and other GhostRove instances. Actual power loss not tested.',buttons:['Скасувати / Cancel','Копію створено / Backup created'],defaultId:0,cancelId:0,noLink:true});
+    if(backup.response!==1){console.log('Personal Alpha cancelled before enrollment');return;}
+   }
+   // Revalidate after interactive selection or a long backup confirmation.
+   await require('./transaction-core/recovery-admission.cjs').confirm(profile);
+   const needsMigration=fullCleanupPilot&&(fs.existsSync(path.join(root,'.ghostrove-layout-dev'))||fs.existsSync(path.join(profile,'gr-client-migration.json')));
+   phase('client');const patchReview=await core.reviewPersistentPatch(profile,protector,root,{epochs:!needsMigration});
+   if(needsMigration&&patchReview.previous&&patchReview.previous!==patch)throw Error('Finish storage migration for the original patch before switching patches');
+   if(patchReview.detected!==patch)throw Error('Game patch changed; select again');
+   phase('patch');const onlineService=require('./online-channel.cjs'),publicKey=await onlineService.ownerPublicKey();
+   const channel={repository:onlineService.repository,publicKey};
+   const {resolveClientCatalogs}=require('./online-patch-startup.cjs');
+   let catalogs;
+   try{catalogs=await resolveClientCatalogs(profile,patchReview,channel);}
+   catch(error){
+    if(!publicKey)throw error;
+    const en=app.getLocale().startsWith('en');
+    if(!opening||error.code!=='PATCH_NOT_CACHED'){
+    const q=await dialog.showMessageBox({type:'question',title:'GhostRove',
+     message:(en?'Check the signed catalog for WoT ':'Перевірити підписаний каталог для WoT ')+patch+'?',
+     detail:error.code==='PATCH_NOT_CACHED'?(en?'No verified catalog in the local cache.':'У локальному кеші немає перевіреного каталогу.'):(en?'The local catalog could not be verified.':'Не вдалося перевірити локальний каталог.'),
+     buttons:en?['Cancel','Check packages']:['Скасувати','Перевірити пакети'],defaultId:0,cancelId:0});
+    if(q.response!==1)return;
+    }
+    try{catalogs=await resolveClientCatalogs(profile,patchReview,channel,{download:true});}
+    catch(e){
+     if(e.code!=='PATCH_PENDING')throw e;
+     await dialog.showMessageBox({type:'info',title:'GhostRove',
+      message:en?'No complete signed catalog is available for WoT '+patch+'.':'Для WoT '+patch+' ще немає повного підписаного каталогу.',
+      detail:en?'Your selection is preserved. Restart GhostRove after the catalog is published.':'Вибір модів збережено. Запусти GhostRove повторно після публікації каталогу.'});
+     return;
+    }
+   }
+   phase('catalog');const resumeProtector=savedRoot!==null&&!needsMigration?protector:null;
+   console.log(JSON.stringify({pilot:'client-connect',mode:resumeProtector?'saved':'review',patch}));
+   let permit=await core.requestClientPilot(root,profile,{appData:configurationPilot,fullCleanup:fullCleanupPilot,resumeProtector,catalogs,opening});if(!permit){console.log('Pilot cancelled before enrollment');return;}
+   if(needsMigration){
+    const r=await dialog.showMessageBox({type:'warning',title:'GhostRove — службове сховище',message:'Перенести службові дані GhostRove за межі гри?',detail:root+'\nРезервні копії модів та файли гри не видаляються. Закрийте всі інші старі збірки GhostRove. Не переривайте перенесення.',buttons:['Скасувати','Перенести'],defaultId:0,cancelId:0,noLink:true});
+    if(r.response!==1){console.log('Runtime migration cancelled');return;}
+    const moved=await require('./transaction-core/cleanup-runtime-migration.cjs').migrateOfflineWindowsPilot(profile,protector,{selectedRoot:root,permit,patch});
+    console.log(JSON.stringify({runtimeMigration:moved,productionAuthorized:false}));
+    // The original reviewed snapshot has changed; issue a fresh admission.
+    permit=await core.requestClientPilot(root,profile,{appData:configurationPilot,fullCleanup:fullCleanupPilot,catalogs});if(!permit){console.log('Pilot cancelled after migration');return;}
+   }
+   const shutdown=new AbortController();
+   let win;
+   const depotProgress=p=>{if(!shutdown.signal.aborted&&win&&!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('gr:depot-progress',p)};
+   const maintenancePhase=p=>p.started?depotProgress({phase:p.phase,index:p.index,total:p.total}):console.log(JSON.stringify({diagnostic:'maintenance-phase',...p}));
+   const profileDialog={showSaveDialog:opts=>dialog.showSaveDialog(win,{...opts,defaultPath:'GhostRove_Profile.json'}),showOpenDialog:opts=>dialog.showOpenDialog(win,opts)};
+   const openHost=()=>require('./integration-shared.cjs').createSharedRehearsal(protector,fullCleanupPilot?maintenancePhase:null,{profile,selectedRoot:root,candidatePatch:patch,pilotPermit:permit,profileDialog,configurationPilot,clientCatalogs:catalogs,readSignal:shutdown.signal});
+   phase('admission');let host=await openHost();
+   if(host.patchTransition){
+    try{
+     const preview=await host.patchTransition.preview(true);
+     const plan=preview.record?.patchPlan;
+     if(!preview.record?.handoff||preview.cleanupBackup)throw Error('Patch transition requires review: '+JSON.stringify(plan?.blockers??[]));
+     const q=await dialog.showMessageBox(app.getLocale().startsWith('en')?
+      {type:'question',title:'GhostRove',message:'Switch WoT '+preview.from+' → '+preview.to+'?',
+       detail:'Available: '+(plan.available.join(', ')||'—')+'\nUnavailable (selection retained): '+(plan.unavailable.join(', ')||'—')+'\nInstalling mods requires separate confirmation.',buttons:['Cancel','Switch'],defaultId:0,cancelId:0}:
+      {type:'question',title:'GhostRove',message:'Перейти з WoT '+preview.from+' на '+preview.to+'?',detail:'Сумісні: '+(plan.available.join(', ')||'—')+'\nНедоступні (залишаться у виборі): '+(plan.unavailable.join(', ')||'—')+'\nВстановлення модів потребує окремого підтвердження.',buttons:['Скасувати','Перейти'],defaultId:0,cancelId:0});
+     if(q.response!==1)return;
+     await host.patchTransition.apply({confirmed:true,acceptPartial:true,token:preview.confirmation});
+    }finally{await host.dispose();}
+    host=await openHost();
+   }
+   try{
+    phase('host');
+    let requested=null,continueApply=false;
+    if(route==='connect'&&savedRoot===null){
+     requested=front.storage().load();
+     const transferred=await front.transfer(host,catalogs.catalogs.at(-1).cards,requested.ids);
+     continueApply=transferred===true&&mode==='connect'&&opening?.apply===JSON.stringify(requested.ids);
+     if(transferred===false){
+      await dialog.showMessageBox({type:'info',title:'GhostRove',message:requested.language==='en'?'Review your selection in the signed catalog. Your previous selection is preserved.':'Перевір вибір у підписаному каталозі. Попередній вибір збережено.'});
+     }
+    }
+    session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false));session.defaultSession.setPermissionCheckHandler(()=>false);
+    session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_d,cb)=>cb({cancel:true}));
+    const uiSession=require('./session.cjs'),dispatchRead=uiSession.reads();
+    const trial=(process.env.GR_FIRST_SESSION==='1'||host.patchPending)&&fullCleanupPilot?uiSession.session(host.patch):null;
+    let active=0,closing=false,batchActive=false,settingsCapture=null,settingsTimer=null,settingsDue=true,lastGame=null;
+    // Count only reviewed display requests. The host still owns each request
+    // (including its locks) through settlement. Every other shape blocks exit.
+    let reads=0,drained,cancelAdvanced;
+    const displayRead=require('./display-read.cjs').bind(null,root,fullCleanupPilot);
+    app.on('window-all-closed',()=>{}); // wait for host disposal before exit
+    const ui=path.join(__dirname,'index.html'),url=pathToFileURL(ui).href;
+    const confirmPlan=async(scope,p)=>{
+     if(['cache','maintenance'].includes(scope))depotProgress({phase:'confirm'});
+     const accepted=await require('./pilot-confirm-ui.cjs').confirmPlan(BrowserWindow,win,{root,scope,plan:{...p,patch:p.patch??host.patch},fullCleanup:fullCleanupPilot});
+     if(accepted&&['cache','maintenance'].includes(scope))depotProgress({phase:'recheck'});
+     return accepted
+    };
+    // Single-use authorization from the isolated preload's real Apply click.
+    // The grant is tied to root, version and exact selection, not a renderer boolean.
+    let selectionGrant=null,resumeGrant=null;
+    const consumeSelectionClick=(token,q)=>{
+     const grant=selectionGrant;selectionGrant=null;
+     return !!grant&&typeof token==='string'&&grant.token===token&&Date.now()<=grant.until&&grant.request===JSON.stringify(q);
+    };
+    const installation=require('./integration-routes.cjs').createPilotInstallation(host,p=>confirmPlan('install',p),consumeSelectionClick);
+    const pilotMaintenance=require('./integration-routes.cjs').createPilotMaintenance(host,p=>confirmPlan('maintenance',p));
+    const routes=createIntegrationRoutes({installation,pilotMaintenance,windowAction:a=>{if(a==='minimize')win.minimize();else if(a==='maximize')win.isMaximized()?win.unmaximize():win.maximize();else if(a==='close'){win.close();return {maximized:false};}return {maximized:win.isMaximized()};}});
+    routes.set('gr:project-licenses',openLicenses);
+    routes.set('gr:selection-click',arg=>{
+     selectionGrant=null;
+     if((active&&!settingsCapture)||batchActive||!win.isFocused()||!arg||Object.keys(arg).sort().join(',')!=='root,version,want'||arg.root!==root||arg.version!==host.patch||!Array.isArray(arg.want)||new Set(arg.want).size!==arg.want.length||!arg.want.every(id=>host.ids.includes(id)))throw Error('Invalid catalog click');
+     const token=require('node:crypto').randomUUID();selectionGrant={token,until:Date.now()+15000,request:JSON.stringify({root:arg.root,version:arg.version,want:arg.want})};return token;
+    });
+    if(configurationPilot){const cache=require('./integration-routes.cjs').createPilotAppDataCache(host,p=>confirmPlan('cache',p));routes.set('gr:appdata-cache',arg=>cache.invoke(arg));}
+    if(fullCleanupPilot&&host.mediaGuard){
+     const electron=require('electron');
+     const media=require('./depot-media.cjs').create({root,patch,guard:host.mediaGuard,shell:electron.shell,
+      image:async bytes=>{
+       const im=electron.nativeImage.createFromBuffer(bytes);
+       if(im.isEmpty())throw Error('Preview unavailable');
+       return im.resize({width:Math.min(900,im.getSize().width)}).toDataURL();
+      },
+      confirm:async p=>{
+       const en=await win.webContents.executeJavaScript("document.documentElement.lang==='en'");
+       const size=require('./byte-format.js')(p.bytes,en?'en':'uk');
+       const answer=await dialog.showMessageBox(win,{type:'warning',title:'GhostRove',defaultId:0,cancelId:0,
+        buttons:en?['Cancel','Move to Recycle Bin']:['Скасувати','Перемістити до Кошика'],
+        message:(en?'Move files to the Windows Recycle Bin?':'Перемістити файли до Кошика Windows?')+'  '+p.count+' · '+size,
+        detail:[root,'WoT '+patch,p.kind,...p.names.slice(0,8),...(p.count>8?['…']:[])].join('\n')});
+       return answer.response===1;
+      }});
+     routes.set('gr:depot-media',media);
+     if(host.advancedGuard){
+      const storage=require('./transaction-core/cleanup-electron-async-storage.cjs').createAsyncStorage(app,electron.safeStorage);
+      const advanced=require('./advanced-cleanup.cjs').create({root,patch,profile,guard:host.advancedGuard,storage,progress:depotProgress,
+       confirm:async plan=>{
+        const en=await win.webContents.executeJavaScript("document.documentElement.lang==='en'");
+        const result=await dialog.showMessageBox(win,{type:'warning',title:'GhostRove',defaultId:0,cancelId:0,
+         buttons:en?['Cancel',plan.restore?'Restore':'Move to backup']:['Скасувати',plan.restore?'Відновити':'Перемістити в резерв'],
+         message:en?'Change shared World of Tanks data for this Windows user?':'Змінити спільні дані World of Tanks для цього користувача Windows?',
+         detail:[root,'WoT '+patch,
+          ...(plan.opaque?[en?'XVM may require reactivation.':'Може знадобитися повторна активація XVM.']:[]),
+          ...(plan.paths.includes('preferences.xml')||plan.paths.includes('preferences_ct.xml')?[en?'Includes personal game settings.':'Включно з особистими налаштуваннями гри.']:[]),
+          ...(plan.files?[(en?'Files · ':'Файлів · ')+plan.files+' · '+require('./byte-format.js')(plan.bytes,en?'en':'uk')]:[]),
+          ...plan.paths.slice(0,8),...(plan.paths.length>8?['… +'+(plan.paths.length-8)]:[])].join('\n')});
+        return result.response===1;
+       }});
+      cancelAdvanced=advanced.cancel;
+      routes.set('gr:advanced-cleanup',advanced);
+      routes.set('gr:advanced-cancel',cancelAdvanced);
+     }
+    }
+    if(fullCleanupPilot&&host.storage)routes.set('gr:storage',arg=>host.storage(arg));
+    const operationHistory=require('./operation-history.cjs');
+    routes.set('gr:operation-history',arg=>{if(arg!==undefined)throw Error('Unexpected history argument');return operationHistory.list(profile);});
+    let diagnosticSnapshot=null;
+    routes.set('gr:diagnostics',async arg=>{
+     diagnosticSnapshot=null;
+     const report=await host.diagnostics(arg);
+     if(closing)return {cancelled:true};
+     diagnosticSnapshot={token:require('node:crypto').randomUUID(),report};return diagnosticSnapshot;
+    });
+    routes.set('gr:diagnostics-save',async arg=>{
+     if(!diagnosticSnapshot||!arg||Object.keys(arg).length!==1||arg.token!==diagnosticSnapshot.token)throw Error('Refresh diagnostics first');
+     const snapshot=diagnosticSnapshot;
+     const q=await dialog.showSaveDialog(win,{defaultPath:'GhostRove_Diagnostics_'+snapshot.report.createdAt.slice(0,10)+'.json',filters:[{name:'GhostRove diagnostics',extensions:['json']}]});
+     if(q.canceled||!q.filePath)return {cancelled:true};
+     const f=require('node:fs/promises'),parent=await f.realpath(path.dirname(q.filePath));
+     const normalized=v=>path.resolve(v).toLowerCase(),target=normalized(path.join(parent,path.basename(q.filePath)));
+     for(const dir of [root,profile]){const safe=normalized(await f.realpath(dir));if(target===safe||target.startsWith(safe+path.sep))throw Error('Save report outside game and profile folders');}
+     await require('./diagnostics.cjs').save(path.join(parent,path.basename(q.filePath)),snapshot.report);return {ok:true};
+    });
+    const serviceEvents=require('./service-events.cjs').session(p=>{
+     if(win&&!win.isDestroyed())win.webContents.send('gr:real-progress',p);
+    });
+    routes.set('gr:check-last-space',serviceEvents.recheck);
+    if(catalogs.selective){
+     catalogs.selective.confirmWith(async details=>{
+      if(!win||win.isDestroyed())return false;
+      if(installation.selectionDownload(details,catalogs.sequence)||modUpdates.reviewedDownload(details)===true)return true;
+      const {total,files,ids,patch}=details;
+      return confirmPlan('download',{mode:'download',total,files,ids,patch});
+     });
+     catalogs.selective.listen(p=>{
+      if(win&&!win.isDestroyed()){
+       win.setProgressBar(p.done?-1:p.total?p.completed/p.total:0);
+       win.webContents.send('gr:package-progress',p);
+      }
+     });
+     routes.set('gr:package-cancel',arg=>{if(arg!==undefined)throw Error('Unexpected argument');return catalogs.selective.cancel()});
+    }
+    routes.set('gr:check-updates',arg=>host.checkUpdates(arg));
+    let onlinePending=null;
+    routes.set('gr:online-channel',arg=>{if(arg!==undefined)throw Error('Unexpected online check argument');if(!onlinePending){const service=require('./online-channel.cjs');onlinePending=(async()=>host.onlineStream==='private'?host.checkPrivate():service.checkChannel({stream:'stable',head:host.onlineHead,patch:host.patch,local:host.onlineLocalRevisions??service.localRevisions(host.patch),publicKey,minimumSequence:host.onlineSequence??0}))().finally(()=>{onlinePending=null;});}return onlinePending;});
+    routes.set('gr:online-prepare',async arg=>{if(arg!==undefined||!host.prepareOnlineSupply)throw Error('Online supply unavailable');if(!await confirmPlan('catalog',{mode:'catalog'}))return {cancelled:true};return host.prepareOnlineSupply();});
+    routes.set('gr:online-apply-all',async arg=>{if(arg!==undefined)throw Error('Unexpected batch argument');batchActive=true;try{return await require('./integration-routes.cjs').applyReviewedUpdates(installation,root);}finally{batchActive=false;}});
+    routes.set('gr:stage-all',arg=>host.inspectUpdatePackages(arg));
+    routes.set('gr:wot-version',async input=>{if(input!==root)throw Error('Wrong pilot UI root');
+     const info=await host.version();
+     if(closing)return {cancelled:true};
+     if(!info?.version||!['matched','unconfirmed'].includes(info.state))return info;
+     try{
+      const disk=await fs.promises.statfs(root,{bigint:true});
+      return {...info,gameFreeBytes:String(disk.bavail*disk.bsize)}
+     }catch{return info}});
+    const {session:createUpdateSession,safe,noticeBoard}=require('./update-session.cjs');
+    const notices=noticeBoard({home:fs.realpathSync(app.getPath('appData')),root,patch:host.patch,stable:host.onlineStream==='stable'});
+    const reportProgress=p=>{if(win&&!win.isDestroyed())win.webContents.send('gr:update-progress',p)};
+    const modUpdates=createUpdateSession({host,root,installation,progress:p=>reportProgress({kind:'mods',...p}),check:async()=>{
+     if(host.onlineStream==='private'){await host.checkPrivate();return null}
+     let data;
+     const result=await onlineService.checkChannel({stream:'stable',head:host.onlineHead,patch:host.patch,
+      local:host.onlineLocalRevisions??onlineService.localRevisions(host.patch),publicKey,minimumSequence:host.onlineSequence??0,
+      review:r=>{data=r}});
+     if(result.channelState==='older')throw Error('Stale signed channel');
+     if(result.channelState!=='verified'||!data)throw Error(result.channelError||'Channel unavailable');
+     return data;
+    }});
+    let launcherBusy=false;
+    if(choice.enabled)routes.set('gr:change-client',async lang=>{
+     if(!['uk','en'].includes(lang)||!win.isFocused())throw Error('Invalid client switch request');
+     if(active!==1||batchActive||launcherBusy||settingsCapture)return 'busy';
+     batchActive=true;
+     try{
+      const selected=await clients.choose({dialog,win,root,en:lang==='en',guard:host.mediaGuard,snapshot});
+      if(!selected)return 'cancelled';
+      notices.clear();selectionGrant=null;switchTarget={root,selected};closing=true;
+      return 'switching'
+     }catch(e){console.error('Client switch unavailable',e.message);return 'blocked'}
+     finally{batchActive=false}
+    });
+    routes.set('gr:review-updates',async arg=>{
+     if(arg!==undefined)throw Error('Unexpected review arguments');
+     return notices.inspect('mods',()=>safe(()=>modUpdates.inspect()));
+    });
+    routes.set('gr:launcher',async arg=>{
+     if(!['get','set','inspect'].includes(arg?.mode))throw Error('Unexpected launcher request');
+     const run=()=>launcherHost.ui(arg,win,dialog);
+     return arg.mode==='inspect'?notices.inspect('launcher',()=>safe(run)):run();
+    });
+    routes.set('gr:confirm-update',async arg=>{
+     if(active!==1||batchActive||launcherBusy||settingsCapture)throw Error('GhostRove operation busy');
+     if(!arg||!['mods','launcher'].includes(arg.kind)||typeof arg.token!=='string'||!win.isFocused())throw Error('Invalid update approval');
+     batchActive=true;
+     try{
+      notices.clear(arg.kind==='launcher'?undefined:'mods');
+      if(arg.kind==='mods')return await safe(()=>modUpdates.apply(arg.token));
+      launcherBusy=true;
+      const r=await safe(()=>launcherHost.ui({mode:'approve',token:arg.token},win,dialog,true));
+      if(r.status==='ready')closing=true;
+      return r;
+     }finally{launcherBusy=false;batchActive=false}
+    });
+    const applySelection=routes.get('gr:real-apply');
+    routes.set('gr:real-apply',arg=>{
+     const resumed=resumeGrant;resumeGrant=null;
+     if(!resumed||arg?.clickGrant!==undefined)return applySelection(arg);
+     if(arg?.action!=='preview'||arg.pointId!==undefined||
+       !Array.isArray(arg.want)||!arg.want.every(id=>typeof id==='string')||
+       resumed.request!==JSON.stringify({root:arg.root,version:arg.version,want:[...arg.want].sort()}))throw Error('Selection changed');
+     if(selectionGrant!==resumed)throw Error('Selection changed');
+     // The catalog displays the exact transferred set in catalog order.
+     selectionGrant={...resumed,request:JSON.stringify({root:arg.root,version:arg.version,want:arg.want})};
+     return applySelection({...arg,clickGrant:resumed.token});
+    });
+    for(const [channel,fn] of routes)ipcMain.handle(channel,async(e,arg)=>{
+     if(launcherBusy&&channel!=='gr:window')throw Error('Launcher update busy');
+     if(!win||win.isDestroyed()||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame?.url!==url)throw Error('Unauthorized request');
+     if(closing){if(channel==='gr:window'&&arg==='close')return {maximized:false};throw Error('Window closing');}
+     if(channel==='gr:advanced-cancel'||channel==='gr:package-cancel'||channel==='gr:window'||channel==='gr:online-channel'||channel==='gr:selection-click')return fn(arg);
+     if(settingsCapture)await settingsCapture;
+     if(closing||!win||win.isDestroyed())throw Error('Window closing');
+     if(batchActive||['gr:online-apply-all','gr:confirm-update'].includes(channel)&&active)throw Error('GhostRove operation busy');
+     if(channel!=='gr:confirm-update'&&(arg?.action==='apply'||arg?.confirmed===true||['gr:online-apply-all','gr:online-prepare','gr:save-real-selection'].includes(channel))){
+      notices.clear('mods');modUpdates.invalidate();reportProgress({kind:'mods',phase:'invalidate'});
+     }
+     const started=Date.now(),safeTag=v=>typeof v==='string'&&/^[a-z0-9-]{1,64}$/i.test(v)?v:undefined;
+     const event={channel,action:safeTag(arg?.action),mode:safeTag(arg?.mode),id:host.ids.includes(arg?.id)?arg.id:undefined,want:Array.isArray(arg?.want)?arg.want.filter(id=>host.ids.includes(id)):undefined};
+     console.log(JSON.stringify({pilot:'route-start',...event}));
+     const reading=displayRead(channel,arg);
+      if(channel==='gr:advanced-cleanup'&&arg?.mode!=='list')depotProgress({phase:'client'});
+     if(reading)reads++;
+     active++;try{const dispatch=()=>operationHistory.runPilot(profile,channel,arg,fn);
+      const r=await (channel==='gr:real-apply'&&arg?.pointId===undefined?serviceEvents.watch(dispatch,true):dispatchRead(channel,arg,reading,dispatch));
+      if(trial&&!closing&&channel==='gr:real-status')trial.result(r);
+      if(channel==='gr:mod-settings'&&arg?.mode==='statuses')trial?.settings();
+      console.log(JSON.stringify({pilot:'route-result',...event,ms:Date.now()-started,ok:r?.ok,state:safeTag(r?.state),cancelled:r?.cancelled===true,noChange:r?.noChange===true}));if(channel==='gr:real-maintenance'&&arg?.mode==='status')console.log(JSON.stringify({pilot:'maintenance-status',state:r.state,backupAvailable:r.backupAvailable,cleanup:r.cleanup}));if(channel==='gr:real-maintenance'&&arg?.mode==='backup-list')console.log(JSON.stringify({pilot:'backup-status',entries:r.entries.map(e=>({id:e.id,state:e.state,canRestore:e.canRestore,reason:e.reason}))}));if(channel==='gr:real-apply'&&arg?.action==='apply'&&r.mods)console.log(JSON.stringify({pilot:'applied',installed:r.mods.filter(m=>m.installed).map(m=>m.id),productionAuthorized:false}));if(channel==='gr:repair-mod'&&arg?.action==='apply')console.log(JSON.stringify({pilot:'repair',id:arg.id,ok:r.ok,productionAuthorized:false}));if(channel==='gr:real-maintenance'&&['clean','restore'].includes(arg?.mode))console.log(JSON.stringify({pilot:'maintenance',mode:arg.mode,cancelled:!!r.cancelled,state:r.state,backupId:r.backupId??null,noChange:r.noChange===true,full:arg.selection?.full===true,productionAuthorized:false}));if(configurationPilot&&channel==='gr:appdata-cache'&&['clean','restore'].includes(arg?.mode))console.log(JSON.stringify({pilot:'appdata-cache',mode:arg.mode,changed:r.changed===true,cancelled:r.cancelled===true}));if(configurationPilot&&channel==='gr:mod-settings'&&arg?.action==='apply')console.log(JSON.stringify({pilot:'appdata-settings',mode:arg.mode,id:arg.id,cancelled:r.cancelled===true}));if(configurationPilot&&['gr:profile-export','gr:profile-restore'].includes(channel))console.log(JSON.stringify({pilot:channel,ok:r.ok===true,cancelled:r.cancelled===true,partial:r.partial===true,selectionRestored:r.selectionRestored===true,settingsCount:Array.isArray(r.settings??r.results)?(r.settings??r.results).length:undefined}));return r;}catch(err){
+      if(reading&&shutdown.signal.aborted&&(err===shutdown.signal.reason||err?.code==='ABORT_ERR'&&err.cause===shutdown.signal.reason))return {cancelled:true};
+      if(channel!=='gr:review-updates'&&channel!=='gr:launcher')trial?.fail();
+      console.error(JSON.stringify({pilot:'route-error',...event,ms:Date.now()-started,error:String(err.message)}));throw err;}finally{
+      active--;
+      if(reading){
+       reads--;
+       if(!reads)drained?.();
+      }
+      if(closing&&!active&&['gr:confirm-update','gr:change-client'].includes(channel)&&win&&!win.isDestroyed())setImmediate(()=>{if(!win.isDestroyed())win.close()});
+     }
+    });
+    const windowState=require('./window-state.cjs'),savedWindow=windowState.read(profile),placement=windowState.placement(savedWindow,screen.getAllDisplays(),screen.getPrimaryDisplay());
+    win=new BrowserWindow({icon:require('./launcher-icon.cjs'),...placement.bounds,...windowState.minimum(screen.getDisplayMatching(placement.bounds).workArea),frame:false,show:false,backgroundColor:'#111316',webPreferences:{devTools:false,preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,additionalArguments:['--gr-integration-renderer','--gr-client-ui','--gr-shared-root='+encodeURIComponent(root),'--gr-client-version='+host.patch,...(choice.enabled?['--gr-client-switch-ui']:[]),...(configurationPilot?['--gr-appdata-ui']:[]),...(fullCleanupPilot?['--gr-full-cleanup-ui']:[])]}});
+    require('./window-state.cjs').watchFlagVisibility(win);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());win.webContents.on('will-attach-webview',e=>e.preventDefault());
+    if(trial){
+     for(const event of ['preload-error','render-process-gone','unresponsive'])win.webContents.on(event,trial.fail);
+     win.webContents.on('did-fail-load',(_e,_code,_info,_url,main)=>{if(main)trial.fail()});
+    }
+    win.webContents.on('preload-error',(_event,_file,error)=>console.error(JSON.stringify({pilot:'preload-error',error:String(error?.message||error)})));
+    win.webContents.on('render-process-gone',(_event,details)=>console.error(JSON.stringify({pilot:'renderer-gone',reason:details.reason,exitCode:details.exitCode})));
+    win.webContents.on('did-fail-load',(_event,code,description,_url,isMainFrame)=>{if(isMainFrame)console.error(JSON.stringify({pilot:'load-failed',code,description}));});
+    const fitScreen=()=>{
+     if(win.isDestroyed())return;
+     const bounds=win.getBounds(),area=screen.getDisplayMatching(bounds).workArea;
+     const {minWidth,minHeight}=windowState.minimum(area),[oldW,oldH]=win.getMinimumSize();
+     if(oldW!==minWidth||oldH!==minHeight)win.setMinimumSize(minWidth,minHeight);
+    };
+    win.on('moved',fitScreen);
+    screen.on('display-metrics-changed',fitScreen);
+    win.once('closed',()=>screen.removeListener('display-metrics-changed',fitScreen));
+    win.on('close',e=>{
+     if(active!==reads||settingsCapture||batchActive||launcherBusy){e.preventDefault();win.webContents.send('gr:exit-blocked');return;}
+     if(shutdown.signal.aborted)return;
+     closing=true;
+     shutdown.abort();
+     cancelAdvanced?.();
+     windowState.save(profile,win.getNormalBounds(),win.isMaximized(),win.webContents.getZoomFactor());
+    });
+    win.on('maximize',()=>win.webContents.send('gr:window-state',{maximized:true}));win.on('unmaximize',()=>win.webContents.send('gr:window-state',{maximized:false}));
+    const finished=new Promise(resolve=>win.once('closed',resolve));
+    if(savedWindow?.zoom)win.webContents.setZoomFactor(savedWindow.zoom);
+    const recall=catalogs.catalogs.at(-1).recall;
+    if(recall){
+     const status=await host.installation.invoke('status',root);
+     const affected=status.mods.filter(m=>m.managed&&recall.revisions.includes(m.revisionDigest));
+     if(affected.length){
+      const en=app.getLocale().startsWith('en');
+      await dialog.showMessageBox(win,{type:'warning',title:'GhostRove',message:en?'Installed revisions recalled':'Встановлені ревізії відкликано',
+       detail:affected.map(m=>[m.id,catalogs.catalogs.at(-1).recallReasons?.[m.revisionDigest]].filter(Boolean).join(' · ')+' — '+(m.updateDigest?(en?'Update to approved replacement':'Оновити до погодженої заміни'):(en?'Remove':'Видалити'))).join('\n')+
+       (en?'\nUse Manage mod. If the replacement is unavailable, remove the mod before playing.':'\nВідкрийте «Керування модом». Якщо заміна недоступна, видаліть мод перед грою.')});
+     }
+    }
+    phase('load');await win.loadFile(ui);
+    phase('loaded');if(!await win.webContents.executeJavaScript('window.readyGhostroveHome?.()'))
+     throw Error('GhostRove home unavailable');
+    if(route==='connect')await front.navigate(win,requested?.language??process.env.GR_SETUP_LANG,mode);
+    if(placement.maximized)win.maximize();
+    win.show();
+    phase('visible');choice.commit(root);connected=true;
+    if(continueApply){
+     const request=JSON.stringify({root,version:host.patch,want:[...requested.ids].sort()});
+     const token=require('node:crypto').randomUUID();
+     resumeGrant=selectionGrant={token,until:Date.now()+15000,request};
+     if(!await win.webContents.executeJavaScript('window.ghostroveContinueApply()'))resumeGrant=selectionGrant=null;
+    }
+    console.log(JSON.stringify({pilot:'ui-ready',patch:host.patch,ids:host.ids,personalAlpha:true,fullCleanup:true,appData:true,productionAuthorized:false}));
+    // Only observe the lightweight process state periodically. Configuration files
+    // are read once on startup or on a confirmed running -> closed transition.
+    let observation;
+    if(configurationPilot&&host.captureSettings){
+     const observe=require('./layout-dev/windows-process-observer.cjs').observeWindowsGamePortable;
+     const tick=async()=>{
+      if(closing||win.isDestroyed())return;
+      try{
+       const state=await observe();
+       if(state!=='closed'){
+        settingsDue=true;
+        if(lastGame!==state&&!closing&&!win.isDestroyed())win.webContents.send('gr:battle-process',state);
+       }
+       if(state==='running'&&!active&&!closing){
+        const updates=await require('./layout-dev/battle-settings.cjs').changes(root);
+        if(Object.keys(updates).length&&!closing&&!win.isDestroyed())win.webContents.send('gr:battle-process',{root,updates});
+       }
+       if(state==='closed'&&lastGame==='running')notices.clear('mods');
+       lastGame=state;
+       if(state==='closed'&&settingsDue&&!active&&!batchActive&&!closing){
+        settingsDue=false;active++;
+        settingsCapture=Promise.resolve().then(()=>host.captureSettings()).then(r=>{trial?.settings();console.log(JSON.stringify({pilot:'settings-snapshot',...r}));if(!closing&&!win.isDestroyed())win.webContents.send('gr:settings-snapshot');}).catch(e=>console.warn('Automatic settings backup skipped: '+e.message)).finally(()=>{active--;settingsCapture=null;if(!closing&&!win.isDestroyed())win.webContents.send('gr:battle-process','closed');});await settingsCapture;
+       }
+      }catch(e){console.warn('Settings process observation unavailable: '+e.message);}
+      finally{if(!closing&&!win.isDestroyed())settingsTimer=setTimeout(observeNext,5000);}
+     };
+     function observeNext(){observation=tick()}
+     observeNext();
+    }
+    try{await finished;}finally{
+     if(settingsTimer)clearTimeout(settingsTimer);
+     if(settingsCapture)await settingsCapture;
+     if(observation)await observation;
+     if(onlinePending)await Promise.allSettled([onlinePending]); // original IPC propagates errors
+     if(reads)await new Promise(resolve=>{drained=resolve});
+     accepted=!!(trial?.ready()&&connected&&closing&&shutdown.signal.aborted&&!switchTarget&&host.currentCatalog()&&
+      !fs.existsSync(path.join(profile,'gr-client-migration.json')));
+     // dispose below confirms admission and checks for pending work under the host lock.
+    }
+   }finally{try{await host.dispose(accepted);}catch(e){console.error('Pilot session retained for recovery: '+e.message);throw e;}}
+  }).then(()=>{
+   if(switchTarget){choice.stage(switchTarget.root,switchTarget.selected);return app.exit(75)}
+   if(accepted&&process.env.GR_FIRST_SESSION==='1')console.log('GR_SESSION_OK '+process.env.GR_LAUNCH_SESSION);
+   app.exit(choice.incoming&&!connected?76:0)
+  }).catch(async e=>{
+   console.error(e.stack||e);
+   const en=app.getLocale().startsWith('en'),back=!connected&&choice.enabled&&(choice.incoming||choice.secondary);
+   const result=await dialog.showMessageBox({type:'error',title:'GhostRove',message:en?'GhostRove could not start. Keep all service data.':'Запуск GhostRove зупинено. Не видаляйте службові дані.',detail:require('./service-events.cjs').startupHelp(e,en),
+    ...(back?{buttons:[en?'Close':'Закрити',choice.incoming?(en?'Return to previous client':'Повернути попередній клієнт'):(en?'Open original client':'Відкрити основний клієнт')],defaultId:0,cancelId:0,noLink:true}:{})});
+   app.exit(back&&result.response===1?(choice.incoming?76:77):1)
+  });
+ }
+}}else{console.error('Use the verified GhostRove launcher');app.exit(1);}

@@ -1,0 +1,82 @@
+'use strict';
+// Declarative, trusted-catalog JSON field adapter. No filesystem or write grants.
+// Existing source documents are edited by value spans, not reserialized.
+const {isDeepStrictEqual:equal}=require('node:util');
+const {locateMany}=require('./json-value-span.cjs');
+const {relativeName,plan}=require('./install-layout.cjs');
+const {sha}=require('./settings-history.cjs');
+const MAX=4*1024*1024;
+const check=(v,msg)=>{if(!v)throw Error(msg);};
+const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const exact=(v,keys)=>plain(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const key=k=>typeof k==='string'&&k.length>0&&k.length<=128&&!['__proto__','constructor','prototype'].includes(k);
+const jsonPath=p=>Array.isArray(p)&&p.length<=24&&p.every(key);
+function at(doc,p){for(const k of p){check(plain(doc)&&Object.hasOwn(doc,k),'Unknown configuration path');doc=doc[k];}return doc;}
+function validateValue(r,v){
+ const ok=r.type==='enum'?typeof v==='string'&&r.values.includes(v):r.type==='offsets'?exact(v,['arcade','sniper','strategic'])&&Object.values(v).every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=10000)):r.type==='boolean'?typeof v==='boolean':r.type==='color'?typeof v==='string'&&/^[0-9a-fA-F]{6}$/.test(v):r.type==='shortcut'?Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isInteger(n)&&n>=0&&n<=255):r.type==='number'&&typeof v==='number'&&Number.isFinite(v)&&(!r.integer||Number.isSafeInteger(v))&&v>=r.min&&v<=r.max;
+ check(ok,'Invalid configuration setting');return structuredClone(v);
+}
+function createConfigurationCatalog(source){
+ const descriptors=structuredClone(source);check(plain(descriptors),'Invalid configuration catalog');
+ const owned=[];
+ for(const [id,d] of Object.entries(descriptors)){
+  check(/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)&&plain(d)&&['game','appdata'].includes(d.scope)&&d.format==='json-fields'&&relativeName(d.relative)===d.relative&&/^[a-f0-9]{64}$/.test(d.packageHash)&&jsonPath(d.objectPath)&&typeof d.strict==='boolean'&&plain(d.fields)&&Object.keys(d.fields).length>0&&Object.keys(d.fields).length<=128,'Invalid configuration descriptor');
+  check(Array.isArray(d.packageFiles)&&d.packageFiles.length>0,'Missing reviewed package files');
+  check(d.compatiblePackageFiles===undefined||Array.isArray(d.compatiblePackageFiles)&&d.compatiblePackageFiles.length<=32,'Invalid reviewed package alternatives');
+  check(d.compatiblePackageHashes===undefined||Array.isArray(d.compatiblePackageHashes)&&d.compatiblePackageHashes.length<=32&&new Set(d.compatiblePackageHashes).size===d.compatiblePackageHashes.length&&d.compatiblePackageHashes.every(h=>/^[a-f0-9]{64}$/.test(h)&&h!==d.packageHash),'Invalid reviewed primary alternatives');
+  for(const files of [d.packageFiles,...(d.compatiblePackageFiles??[])]){const reference=plan([{id,version:'1.0.0',files}],'1.0.0');const hashes=files===d.packageFiles?[d.packageHash]:[d.packageHash,...(d.compatiblePackageHashes??[])];check(reference.some(t=>t.policy==='immutable'&&hashes.includes(t.sha256)),'Missing reviewed primary package');}
+  for(const [k,r] of Object.entries(d.fields)){
+   check(key(k)&&plain(r)&&['boolean','color','shortcut','number','enum','offsets'].includes(r.type)&&(r.type!=='enum'||Array.isArray(r.values)&&r.values.length>0&&r.values.length<=32&&new Set(r.values).size===r.values.length&&r.values.every(v=>typeof v==='string'&&v.length<=128))&&(r.local===undefined||r.local===true)&& (r.type!=='number'||typeof r.integer==='boolean'&&Number.isFinite(r.min)&&Number.isFinite(r.max)&&r.min<=r.max),'Invalid configuration field descriptor');
+   if(!r.local){const p=[...d.objectPath,k],name=d.scope+':'+d.relative.toLowerCase();for(const o of owned)if(o.name===name)check(!(p.length>=o.p.length&&o.p.every((v,i)=>v===p[i]))&&!(o.p.length>=p.length&&p.every((v,i)=>v===o.p[i])),'Overlapping configuration ownership');owned.push({name,p});}
+  }
+  check(!!d.defaults!==!!d.template,'One configuration default source required');
+  if(d.defaults)validateBlock(d,d.defaults,true);
+  else {const t=d.template;check(plain(t)&&jsonPath(t.path)&&key(t.versionKey)&&Number.isSafeInteger(t.version)&&Array.isArray(t.direct)&&t.direct.every(key)&&Array.isArray(t.columns)&&t.columns.length>0&&t.columns.every(key)&&key(t.nameKey)&&key(t.valueKey)&&!Object.values(d.fields).some(r=>r.local),'Invalid configuration template descriptor');}
+ }
+ function validateBlock(d,v,strict=d.strict){
+  check(plain(v)&&(!strict||Object.keys(v).length===Object.keys(d.fields).length)&&Object.keys(d.fields).every(k=>Object.hasOwn(v,k)),'Unknown profile settings format');
+  return Object.fromEntries(Object.entries(d.fields).map(([k,r])=>[k,r.local?(validateValue(r,v[k]),validateValue(r,d.defaults[k])):validateValue(r,v[k])]));
+ }
+ function get(id,hash){check(Object.hasOwn(descriptors,id),'Unsupported settings mod');const d=descriptors[id];if(hash!==undefined)check(hash===d.packageHash,'Unverified installed package');return d;}
+ // Stable 9 shipped the original shared Mod Menu for these two adapters.
+ // Each pair binds the existing adapter to one complete reviewed revision.
+ const stable9=Object.freeze({
+  "garage-clock": [
+    "5f3ce029de7c6babfc7c109a57a542c69eafec3035b749e3d8fa68b61a3185fb",
+    "efc1f3ead5d91b3821932c00e70cfbb88ef99215112c081e8c2affa944e8db04"
+  ],
+  "interface-scale": [
+    "4e02800c8191c49efaa68141e6e199ffbe5b514c80fd6e9ca6f5e683ae5efe15",
+    "a13501cf54393c1d5cc88e80fbc4694daafd54cfe804ba9f069f669059700d42"
+  ]
+});
+ function matches(id,manifest,patch){const d=get(id);if(!manifest||manifest.id!==id)return false;const signature=m=>JSON.stringify(plan([m],patch).map(({scope,relative,policy,bytes,sha256})=>({scope,relative,policy,bytes,sha256})));const actual=signature(manifest);const declared=[d.packageFiles,...(d.compatiblePackageFiles??[])].some(files=>actual===signature({id,version:patch,files}));
+  if(declared)return true;
+  if(patch!=='2.4.2.2'||!Object.hasOwn(stable9,id))return false;
+  const [primary,revision]=stable9[id];
+  return d.packageHash===primary&&require('./version-switch-plan.cjs').manifestDigest(manifest,patch)===revision;
+ }
+ function local(id,raw){
+  const d=get(id);check(Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=MAX,'Missing or oversized local configuration');
+  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw);const keys=Object.keys(d.fields),located=locateMany(text,keys.map(k=>[...d.objectPath,k])),spans=Object.fromEntries(keys.map((k,i)=>[k,located[i]]));
+  const doc=JSON.parse(text.replace(/^\uFEFF/,'')),block=at(doc,d.objectPath),value=validateBlock(d,block);
+  let defaults=d.defaults;
+  if(d.template){const t=d.template,template=at(doc,t.path);check(plain(template)&&template[t.versionKey]===t.version&&t.columns.every(k=>Array.isArray(template[k])),'Unknown configuration template');defaults=Object.create(null);for(const k of t.direct)defaults[k]=template[k];for(const col of t.columns)for(const item of template[col])if(item?.[t.nameKey]){const k=item[t.nameKey];check(key(k)&&Object.hasOwn(d.fields,k)&&!Object.hasOwn(defaults,k),'Unknown template parameter');defaults[k]=item[t.valueKey];}}
+  return {text,spans,value,defaults:validateBlock(d,defaults,true)};
+ }
+ function exportSettings(id,installedHash,raw){check(typeof installedHash==='string','Unverified installed package');const d=get(id,installedHash);return {id,packageHash:d.packageHash,value:local(id,raw).value};}
+ function resetEntry(id,installedHash,raw){check(typeof installedHash==='string','Unverified installed package');const d=get(id,installedHash);return {id,packageHash:d.packageHash,value:local(id,raw).defaults};}
+ function preview(entry,installedHash,raw){
+  check(exact(entry,['id','packageHash','value']),'Invalid profile configuration entry');check(typeof installedHash==='string','Unverified installed package');const d=get(entry.id,installedHash);check(entry.packageHash===d.packageHash,'Incompatible profile package');
+  const next=validateBlock(d,entry.value,true),current=local(entry.id,raw),edits=[];
+  for(const [k,r] of Object.entries(d.fields))if(!r.local&&!equal(current.value[k],next[k]))edits.push({...current.spans[k],value:JSON.stringify(next[k])});
+  let text=current.text;for(const e of edits.sort((a,b)=>b.start-a.start))text=text.slice(0,e.start)+e.value+text.slice(e.end);
+  const afterBytes=edits.length?Buffer.from(text):Buffer.from(raw);check(afterBytes.length<=MAX,'Configuration exceeds size limit');
+  const p={id:entry.id,scope:d.scope,relative:d.relative,packageHash:d.packageHash,before:sha(raw),after:sha(afterBytes),bytes:afterBytes.length,changed:!afterBytes.equals(raw)};
+  return {...p,token:sha(JSON.stringify(p)),afterBytes};
+ }
+ function confirm(entry,installedHash,raw,expected){const p=preview(entry,installedHash,raw);check(p.token===expected,'Configuration changed; confirm again');return p;}
+ const specs=Object.freeze(Object.fromEntries(Object.entries(descriptors).map(([id,d])=>[id,Object.freeze({scope:d.scope,relative:d.relative,packageHash:d.packageHash,...(d.compatiblePackageHashes?{compatiblePackageHashes:Object.freeze([...d.compatiblePackageHashes])}:{})})])));
+ return Object.freeze({specs,matches,validateProfileSettings:(id,v)=>validateBlock(get(id),v,true),referenceProfileDefaults:id=>{const d=get(id);check(d.defaults,'No verified reference defaults');return validateBlock(d,d.defaults,true);},exportSettings,resetEntry,preview,confirm});
+}
+module.exports={createConfigurationCatalog};
