@@ -1,0 +1,196 @@
+name: GhostRove · Stable 7 · chat
+on:
+  push:
+    branches: ['release/stable-7-62be523d']
+    paths: ['.github/workflows/ship-chat-7.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9' && github.ref == 'refs/heads/release/stable-7-62be523d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify the owner signature, stage the chat and publish both routes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          'use strict';
+          const crypto=require('node:crypto'),a=require('node:assert/strict');
+          const repo='GhstRove/GhostRove-Updates',prefix='/repos/'+repo+'/releases/';
+          const pub='MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=';
+          const old=['68007f4bb9ac0990cd098e5cc17685fc9b0f934e194929488c3ec0b5682822f4',
+           '556bd2d70ac335b373d66df097dd2e5154270b6a55155c77978ec2b921b5a365'];
+          const names=['ghostrove-index.json','ghostrove-index.sig'];
+          const tag='ghostrove-stable-7',prior='ghostrove-channel-6',alias='catalog-2.4.2.2';
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+          const hex=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
+          const id=n=>{a(Number.isSafeInteger(n)&&n>0);return n};
+          const {GH_TOKEN}=process.env,OP='publish',APPROVAL='62be523d085ce05d1da5c95f0ae23d14aad6cabc008e90f1298266bfab3348a7';
+          let RID;
+          const expected=Buffer.from("{\"fairPlay\":\"1ecd73e035fd4739b6426f225cae4b3061c93ddf783afb475cc4531ff245e1c2\",\"schema\":2,\"channel\":\"stable\",\"kind\":\"snapshot\",\"blobLayout\":\"manifest-v1\",\"repository\":\"GhstRove/GhostRove-Updates\",\"patch\":\"2.4.2.2\",\"sequence\":7,\"tag\":\"ghostrove-stable-7\",\"expires\":1806364800000,\"packages\":[{\"id\":\"gr612-chat\",\"manifest\":{\"id\":\"gr612-chat\",\"version\":\"2.4.2.2\",\"files\":[{\"name\":\"ghostrove.battlechat.wotmod\",\"scope\":\"mods\",\"sha256\":\"3cd0c8befde86f71d458a48ca29b79842fe6140315aa1084c458b6bb2236a6b6\",\"bytes\":16211}]},\"revision\":\"8b2d8b5100118714110516595733ac94e57e49d9ad4c1470a06c28c128093fd4\"}],\"localOnlyBlobs\":[],\"previousHash\":\"68007f4bb9ac0990cd098e5cc17685fc9b0f934e194929488c3ec0b5682822f4\",\"reviewHash\":\"c36e3db7e74585a77ebb00cdfe791333e860d897ec8024124eab77edaecea3a2\",\"operation\":\"release\"}"),proof=Buffer.from('1d55b16c4b129776dbfdad8fd0c743f9850d648fded83eac444823ae92f17e3b241f5f37939de719854cf214706e715ac625679072870c845da938e98799790f','hex');
+          const object='3cd0c8befde86f71d458a48ca29b79842fe6140315aa1084c458b6bb2236a6b6',source='5fed152d539a29622f4ad841b445cc9c2ff4f8a9';
+          async function github(path,method='GET',data){
+           const upload=Buffer.isBuffer(data),binary=method==='asset';
+           a(method==='GET'||binary||OP==='publish');
+           const url='https://'+(upload?'uploads':'api')+'.github.com'+(path===''?prefix.slice(0,-1):prefix+path);
+           const headers={Authorization:'Bearer '+GH_TOKEN,Accept:binary?'application/octet-stream':'application/vnd.github+json'};
+           if(data)headers['Content-Type']=upload?'application/octet-stream':'application/json';
+           let r=await fetch(url,{redirect:'manual',method:binary?'GET':method,headers,
+            body:upload?data:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(45000)});
+           if(binary&&r.status===302){
+            const u=new URL(r.headers.get('location'));
+            a(['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(u.origin)&&!u.username&&!u.password);
+            r=await fetch(u,{redirect:'error',signal:AbortSignal.timeout(45000)});
+           }
+           if(!r.ok){console.error('GitHub',method,path,r.status);throw Error('GitHub HTTP '+r.status)}
+           if(!binary)return r.json();
+           let n=0;const chunks=[];
+           for await(const c of r.body){n+=c.length;a(n<=1048576);chunks.push(c)}
+           return Buffer.concat(chunks);
+          }
+          async function files(release){
+           const map=new Map();
+           for(let page=1;page<=11;page++){
+            const rows=await github(id(release.id)+'/assets?per_page=100&page='+page);
+            for(const f of rows){
+             a(!map.has(f.name)&&f.state==='uploaded'&&hex(f.digest?.slice(7))&&f.digest.startsWith('sha256:'));
+             map.set(f.name,{id:id(f.id),size:f.size,sha:f.digest.slice(7)});
+            }
+            if(rows.length<100)return map;
+           }
+           throw Error('Too many assets');
+          }
+          async function verified(release){
+           a(release.tag_name===tag&&String(release.id)===RID&&!release.prerelease);
+           const map=await files(release);
+           const [b,s]=await Promise.all(names.map(async name=>{
+            const f=map.get(name);a(f&&f.size>0&&f.size<=1048576);
+            const bytes=await github('assets/'+f.id,'asset');
+            a(bytes.length===f.size&&hash(bytes)===f.sha);return bytes;
+           }));
+           a(hash(b)===APPROVAL&&s.length===64&&crypto.verify(null,b,
+            crypto.createPublicKey({key:Buffer.from(pub,'base64'),format:'der',type:'spki'}),s));
+           const x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b));
+           a(x.schema===2&&x.kind==='snapshot'&&x.channel==='stable'&&x.repository===repo&&x.patch==='2.4.2.2');
+           a(x.sequence===7&&x.tag===tag&&x.operation==='release'&&x.previousHash===old[0]&&hex(x.reviewHash)&&hex(x.fairPlay));
+           a(x.blobLayout==='manifest-v1'&&Array.isArray(x.localOnlyBlobs)&&!x.localOnlyBlobs.length);
+           for(const k of ['payloadTag','retired','recall','recallReasons','cards','categoryLayout'])a(!Object.hasOwn(x,k));
+           a(Number.isSafeInteger(x.expires)&&x.expires>Date.now()&&x.expires<=Date.now()+90*86400000);
+           const ids=new Set(),objects=new Map();
+           a(Array.isArray(x.packages)&&x.packages.length>0&&x.packages.length<=1000);
+           for(const m of x.packages){
+            a(typeof m.id==='string'&&/^[a-z0-9][a-z0-9-]*$/.test(m.id)&&!ids.has(m.id)&&hex(m.revision));
+            ids.add(m.id);
+            a(m.manifest.id===m.id&&m.manifest.version===x.patch&&!Object.hasOwn(m,'blobs')&&m.from==null);
+            const group=new Set();
+            for(const {sha256:h,bytes} of m.manifest.files){
+             a(hex(h)&&Number.isSafeInteger(bytes)&&bytes>=0&&bytes<=134217728);
+             a(map.get(h)?.sha===h&&map.get(h).size===bytes);
+             group.add(h);objects.set(h,bytes);
+            }
+            a(group.size&&group.size<=1024);
+           }
+           a(map.size===objects.size+2&&map.size<=1000&&[...objects.values()].reduce((n,v)=>n+v,0)<=536870912);
+           console.log('Verified',ids.size,'IDs,',objects.size,'objects',APPROVAL);
+           return [b,s];
+          }
+          async function prepare(){
+           a.equal(hash(expected),APPROVAL);
+           a(crypto.verify(null,expected,crypto.createPublicKey({key:Buffer.from(pub,'base64'),format:'der',type:'spki'}),proof));
+           const index=JSON.parse(expected);
+           a(index.expires>Date.now()&&index.previousHash===old[0]&&index.packages.length===1&&index.packages[0].id==='gr612-chat');
+           const parent=await github('latest'),aliasRelease=await github('tags/'+alias);
+           a(!aliasRelease.draft&&!aliasRelease.prerelease&&!aliasRelease.immutable);
+           const found=(await github('?per_page=100')).filter(x=>x.tag_name===tag);
+           a(found.length<=1);
+           if(!found.length){
+            a.equal(parent.tag_name,prior);
+            for(const r of [parent,aliasRelease]){
+             const m=await files(r);a(m.size===2&&names.every((n,i)=>m.get(n)?.sha===old[i]));
+            }
+           }
+           const raw=await fetch('https://raw.githubusercontent.com/'+repo+'/'+source+'/mods/2.4.2.2/ghostrove.battlechat.wotmod',
+            {redirect:'error',signal:AbortSignal.timeout(35000)});
+           a.equal(raw.status,200);const bytes=Buffer.from(await raw.arrayBuffer());
+           a.equal(bytes.length,16211);a.equal(hash(bytes),object);
+           const release=found[0]||await github('','POST',{tag_name:tag,target_commitish:source,
+            name:'GhostRove Stable 7 · Battle Chat · 2.4.2.2',
+            body:'Кольоровий чат і журнал знищення · GhostRove. Один мод для WoT EU 2.4.2.2.\n\nGhostRove Battle Chat and kill log. One mod for WoT EU 2.4.2.2.',
+            draft:true,prerelease:false});
+           RID=String(id(release.id));console.log('Draft or existing release',RID);
+           a.equal(release.tag_name,tag);a(!release.prerelease);
+           const inventory=new Map([[names[0],expected],[names[1],proof],[object,bytes]]);
+           const current=await files(release);
+           for(const [name,metadata] of current)a(inventory.has(name)&&hash(inventory.get(name))===metadata.sha);
+           for(const [name,body] of inventory){
+            if(current.has(name))continue;
+            a(release.draft);const uploaded=await github(RID+'/assets?name='+name,'POST',body);
+            a.equal(uploaded.name,name);a.equal(uploaded.digest,'sha256:'+hash(body));
+           }
+           await verified(await github(RID));
+           const actual=(await files(release)).get(object);
+           a.equal(hash(await github('assets/'+actual.id,'asset')),object);
+          }
+          async function main(){
+           await prepare();
+           const candidate=await github(RID),parts=await verified(candidate),next=parts.map(hash);
+           const target=await github('tags/'+alias);
+           a(target.tag_name===alias&&!target.draft&&!target.prerelease&&!target.immutable);
+           async function head(){
+            const r=await github('latest');
+            a(!r.draft&&!r.prerelease);
+            if(r.tag_name===tag){a(String(r.id)===RID);return tag}
+            a.equal(r.tag_name,prior);
+            const m=await files(r);a(names.every((n,i)=>m.get(n)?.sha===old[i]));return prior;
+           }
+           async function check(){
+            const m=await files(target);
+            const allowed=new Map();
+            names.forEach((n,i)=>{
+             allowed.set(n,[old[i],next[i]]);allowed.set(n+'.before-7',[old[i]]);allowed.set(n+'.next-7',[next[i]]);
+             const active=m.get(n)?.sha;
+             a(active===old[i]&&!m.has(n+'.before-7')||
+              m.has(n+'.before-7')&&(active===next[i]&&!m.has(n+'.next-7')||!active&&m.has(n+'.next-7')));
+            });
+            for(const [name,f] of m)a(allowed.get(name)?.includes(f.sha));
+            return m;
+           }
+           const current=await head(),initial=await check();
+           const done=m=>names.every((n,i)=>m.get(n)?.sha===next[i]);
+           if(current===tag){a(done(initial)&&!candidate.draft);return}
+           if(OP==='verify')return;
+           if(candidate.draft)await github(RID,'PATCH',{draft:false,make_latest:'false'});
+           const released=await github('tags/'+tag);a(!released.draft);await verified(released);
+           a.equal(await head(),prior);
+           for(const [i,name] of names.entries()){
+            const m=await check();
+            if(m.get(name)?.sha===next[i]||m.has(name+'.next-7'))continue;
+            await github(target.id+'/assets?name='+name+'.next-7','POST',parts[i]);
+           }
+           // Keep both previous files under distinct names. Any interrupted pair fails signature
+           // verification. The same dispatch can finish from every intermediate rename.
+           for(const [i,name] of names.entries()){
+            const m=await check();
+            if(m.get(name)?.sha===next[i])continue;
+            a(m.get(name+'.next-7')?.sha===next[i]);a.equal(await head(),prior);
+            if(m.has(name))await github('assets/'+m.get(name).id,'PATCH',{name:name+'.before-7'});
+            await github('assets/'+m.get(name+'.next-7').id,'PATCH',{name});
+           }
+           a(done(await check()));a.equal(await head(),prior);await verified(await github(RID));
+           await github(RID,'PATCH',{make_latest:'true'});
+           for(let i=0;i<12;i++){
+            if(await head()===tag)break;
+            await new Promise(resolve=>setTimeout(resolve,2500));
+           }
+           a.equal(await head(),tag);a(done(await check()));
+           console.log('Published verified Stable 7');
+          }
+          main().catch(e=>{console.error('Stable publication stopped',e.code||e.name,e.stack?.split('\n').find(line=>line.includes('[stdin]')));process.exitCode=1});
+          NODE
