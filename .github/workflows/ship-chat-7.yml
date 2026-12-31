@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9' && github.ref == 'refs/heads/release/stable-7-62be523d'
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == '3943df9ceff1a58dac331db2c09c0cf291d76d15' && github.ref == 'refs/heads/release/stable-7-62be523d'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -39,7 +39,7 @@ jobs:
           async function github(path,method='GET',data){
            const upload=Buffer.isBuffer(data),binary=method==='asset';
            a(method==='GET'||binary||OP==='publish');
-           const url='https://'+(upload?'uploads':'api')+'.github.com'+(path===''?prefix.slice(0,-1):prefix+path);
+           const url='https://'+(upload?'uploads':'api')+'.github.com'+(path===''||path.startsWith('?')?prefix.slice(0,-1)+path:prefix+path);
            const headers={Authorization:'Bearer '+GH_TOKEN,Accept:binary?'application/octet-stream':'application/vnd.github+json'};
            if(data)headers['Content-Type']=upload?'application/octet-stream':'application/json';
            let r=await fetch(url,{redirect:'manual',method:binary?'GET':method,headers,
