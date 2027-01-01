@@ -1,0 +1,273 @@
+name: GhostRove · Stable 12 · 169 catalog entries
+on:
+  push:
+    branches: ['release/stable-12-825e4845']
+    paths: ['.github/workflows/ship-stable-12.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9' && github.ref == 'refs/heads/release/stable-12-825e4845'
+    runs-on: ubuntu-latest
+    timeout-minutes: 145
+    steps:
+      - name: Verify the owner signature, stage 718 verified files and publish both routes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          'use strict';
+          const crypto=require('node:crypto'),a=require('node:assert/strict');
+          const repo='GhstRove/GhostRove-Updates',prefix='/repos/'+repo+'/releases/';
+          const pub='MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=';
+          const old=["98cb67d5e23b1f50a6a1085cbbccf2008c4855cd5872dc21d0de2d8b3cc30a49","0672fb0d136da6a1ff16908ffc64ebed82a1f0a2e8ac65b3c0530a2ba68a6348"],v10=["cbd191991a0687697cc5ce48b909a6a009e8e5d6f8a6be5ad62d5954acf8a49d","36b4df95ea106ed5e9ed2bfc700f7ffe715ebf9165cad7f066f86cd67870cf0a"],v9=["043fc61e0bce7e9b19cf674a6d447c4ed043b74ae52d7c7d4a6fb9814879b073","87241f7c31546e9b3bb9f21930dac6975c04b8485472d1991c8bcbd1baf7a223"],v8=['062a4e5ea5bb1f2e11ac3e3c3b9e530d962bd82c8d1492f42689b49cc5d14f79','a9235389e3b8cd45a56edb88453b8fd3691a721704ed995fb7e1c54f319d825f'],v7=['62be523d085ce05d1da5c95f0ae23d14aad6cabc008e90f1298266bfab3348a7','64a39c216aeb35a9db15cc1625e83996126c75972d972ca01ea316863b999a43'],before=['68007f4bb9ac0990cd098e5cc17685fc9b0f934e194929488c3ec0b5682822f4',
+           '556bd2d70ac335b373d66df097dd2e5154270b6a55155c77978ec2b921b5a365'];
+          const names=['ghostrove-index.json','ghostrove-index.sig'];
+          const tag='ghostrove-stable-12',prior='ghostrove-stable-11',alias='catalog-2.4.2.2';
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+          const hex=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
+          const id=n=>{a(Number.isSafeInteger(n)&&n>0);return n};
+          const {GH_TOKEN}=process.env,OP='publish',APPROVAL='825e4845656ec71d99f05179091ed69fddea9873d8d9561abcd319d264a9bc09';
+          let RID;
+          const source=process.env.GITHUB_SHA;
+          a(/^[0-9a-f]{40}$/.test(source));
+          async function github(path,method='GET',data,attempt=0){
+           const upload=Buffer.isBuffer(data),binary=method==='asset';
+           a(method==='GET'||binary||OP==='publish');
+           const url='https://'+(upload?'uploads':'api')+'.github.com'+(path===''||path.startsWith('?')?prefix.slice(0,-1)+path:prefix+path);
+           const headers={Authorization:'Bearer '+GH_TOKEN,Accept:binary?'application/octet-stream':'application/vnd.github+json'};
+           if(data)headers['Content-Type']=upload?'application/octet-stream':'application/json';
+           let r=await fetch(url,{redirect:'manual',method:binary?'GET':method,headers,
+            body:upload?data:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(180000)});
+           if(binary&&r.status===302){
+            const u=new URL(r.headers.get('location'));
+            a(['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(u.origin)&&!u.username&&!u.password);
+            r=await fetch(u,{redirect:'error',signal:AbortSignal.timeout(45000)});
+           }
+           if((r.status===429||r.status===403)&&(r.headers.has('retry-after')||r.headers.get('x-ratelimit-remaining')==='0')&&attempt<3){
+            const pause=r.headers.has('retry-after')?Number(r.headers.get('retry-after'))*1000:Number(r.headers.get('x-ratelimit-reset'))*1000-Date.now();
+            a(Number.isFinite(pause)&&pause<=3700000);
+            await r.body?.cancel();await new Promise(resolve=>setTimeout(resolve,Math.max(60000,pause+5000)));
+            return github(path,method,data,attempt+1);
+           }
+           if(r.status===403&&attempt<4){
+            const why=await r.text();
+            a(/secondary rate limit|abuse detection/i.test(why));
+            await new Promise(resolve=>setTimeout(resolve,90000*2**attempt));
+            return github(path,method,data,attempt+1);
+           }
+           if(!r.ok){console.error('GitHub',method,path,r.status);throw Error('GitHub HTTP '+r.status)}
+           if(!binary)return r.json();
+           let n=0;const chunks=[];
+           for await(const c of r.body){n+=c.length;a(n<=2097152);chunks.push(c)}
+           return Buffer.concat(chunks);
+          }
+          async function files(release){
+           const map=new Map();
+           for(let page=1;page<=11;page++){
+            const rows=await github(id(release.id)+'/assets?per_page=100&page='+page);
+            for(const f of rows){
+             a(!map.has(f.name)&&f.state==='uploaded'&&hex(f.digest?.slice(7))&&f.digest.startsWith('sha256:'));
+             map.set(f.name,{id:id(f.id),size:f.size,sha:f.digest.slice(7)});
+            }
+            if(rows.length<100)return map;
+           }
+           throw Error('Too many assets');
+          }
+          async function verified(release){
+           a(release.tag_name===tag&&String(release.id)===RID&&!release.prerelease);
+           const map=await files(release);
+           const [b,s]=await Promise.all(names.map(async name=>{
+            const f=map.get(name);a(f&&f.size>0&&f.size<=1048576);
+            const bytes=await github('assets/'+f.id,'asset');
+            a(bytes.length===f.size&&hash(bytes)===f.sha);return bytes;
+           }));
+           a(hash(b)===APPROVAL&&s.length===64&&crypto.verify(null,b,
+            crypto.createPublicKey({key:Buffer.from(pub,'base64'),format:'der',type:'spki'}),s));
+           const x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b));
+           a(x.schema===3&&x.kind==='snapshot'&&x.channel==='stable'&&x.repository===repo&&x.patch==='2.4.2.2');
+           a(x.sequence===12&&x.tag===tag&&x.operation==='release'&&x.previousHash===old[0]&&hex(x.reviewHash)&&hex(x.fairPlay));
+           a(x.blobLayout==='manifest-v1'&&Array.isArray(x.localOnlyBlobs)&&!x.localOnlyBlobs.length);
+           for(const k of ['payloadTag','retired','recall','recallReasons','categoryLayout'])a(!Object.hasOwn(x,k));
+           a(Number.isSafeInteger(x.expires)&&x.expires>Date.now()&&x.expires<=Date.now()+90*86400000);
+           const ids=new Set(),objects=new Map();
+           a(Array.isArray(x.packages)&&x.packages.length===169);
+           for(const m of x.packages){
+            a(typeof m.id==='string'&&/^[a-z0-9][a-z0-9-]*$/.test(m.id)&&!ids.has(m.id)&&hex(m.revision));
+            ids.add(m.id);
+            a(m.manifest.id===m.id&&m.manifest.version===x.patch&&!Object.hasOwn(m,'blobs')&&m.from==null);
+            const group=new Set();
+            for(const {sha256:h,bytes} of m.manifest.files){
+             a(hex(h)&&Number.isSafeInteger(bytes)&&bytes>=0&&bytes<=134217728);
+             if(bytes===0){
+              a(h===hash(Buffer.alloc(0))&&!map.has(h));
+              a(m.manifest.files.filter(f=>f.sha256===h).every(f=>f.policy==='managed-marker'&&f.scope==='configs'&&/^protanki\/state\/[a-z_]+\.(component|plugin)$/.test(f.name)));
+             }else a(map.get(h)?.sha===h&&map.get(h).size===bytes);
+             group.add(h);objects.set(h,bytes);
+            }
+            a(group.size&&group.size<=1024);
+           }
+           a(objects.size===714&&objects.has(hash(Buffer.alloc(0)))&&map.size===718&&map.size<=1000&&[...objects.values()].reduce((n,v)=>n+v,0)<=536870912);
+           a.equal(x.cards.sha256,'7a57a6ebd98e48ae1b5eed8f9a6f4a9de7bc48639a14d04334f851fb9a22afa0');
+           for(const [h,n] of [["aa8c32d0efb7c9c1581341f7755c36ced5e9f413dccc38823e626ece2ebd2833",40144],["07e3b78b7ae2d0cccb88305875fcac39b87380aef267bf35a58354e957c6d7b2",8965],["7a57a6ebd98e48ae1b5eed8f9a6f4a9de7bc48639a14d04334f851fb9a22afa0",1990],["1a674e48d0914ff96711df5150cdb1929602da4213f2ec033fa90ffa37977990",3787],["1940da49f77ec814dacb5cdaee901f511552c663c07353a812fed833e44e6eaf",1121],["20a2a945c814584f26c2793bcf5eb0a4b001ac6309a5951c2bbb5557f3ca5291",11240571]])a(map.get(h)?.sha===h&&map.get(h).size===n);
+           console.log('Verified',ids.size,'IDs,',objects.size,'objects',APPROVAL);
+           return [b,s];
+          }
+          async function prepare(){
+           const parts=[],pins=["d8d505621887b7dd21e43aa87967025b97a4b7ef56d1f94ac04a0c8974d4f8b6","72baafa111e48a234a06e442bc3259228ac1687b0a04f0c89edca1a8ca4b3138","f7ded127a9b2f4d5129f319aba358079db32a76be08ed9a5b9d6c78dabd66823","cda37d84d67bbf901d88e125884bdb1751cd1fa99d95812a0f0f2180369d30df","2db2af9842d668dc1edc14b6b5c7a0cd4cc3b201655d1a0ac8b1d99a5f9f1d1d","76e0f0fb9829036bd563a8b1804318d8aa84d9b5913bd46c906bb227d97e27f5","3b5bf94d82834be58dadb5f2cbae312b093dde6471382e0b8fa1b1d9a1971172","95eacc81943a72c71a4ed552b3ce0e7d1636b6d06c9a77c4b6788dd13f678c1f","162a2289d716ce504a78a55aa5dede322f3943c73d81f7ee2019bd251e9aed29","af115e90dbfba7f00fbeee7034b2e90c3a8545174c47d6f4ff022fd3dc3fc818","94bfb753df35f45fc8582fca7a31b51027091aeeb05f375ade81947f2a3ecbad","acd0d616e864a08e9a0cf0fde55560d7709e9a656dfac6309af6e6a9b2361a06","3738d952a0582508ebdbe419715c14c4afb9da020a99a77bf081e401fd37702a","e10becff3dc97bd148ac6fcfdff397b4e5356b32e9ed79db997d2a3bc1128d44","f80d3edbaf36cbddca77398852b62a97fbb17318ee03b824506601a50e457b45","5bb5d9260fba13b61c37807757c9fa6c48e2bcd32cc69e632d2536546a8a1681","b061f697f2a5a2c674f645f91dee980880a37868ba25ca30e63e01f25f28100f","6266977fdc1c5f55036f911bf23cd932e9403e38a3b971ceafda99822f954305","3f918fa350b81f17e6d9621716b13d0e37bff279944a71f1201fa699d5b3ab5e","39f0c298c2d9f89d63fee2458594b96f971dbf3d591d643df1b0b47d2d50c5c4","03fa6ded2c8e47d6a9d2022afa6d4806ce253689b4c76a466bdffac6269970b3","fa70f93468c287e0d61832aab92be103d6a601a7a7778db5826cfc76856df497","7d6ac7c0151fa69e6ca13f2c4cb0d213a61baf9ab02cfd50bfc031ee6627ec7a"];
+           for(const [i,pin] of pins.entries()){
+            const raw=await fetch('https://raw.githubusercontent.com/'+repo+'/'+'bf57bf1fc470b77f40addccd84add6f9a7faddf2/stable-9/'+String(i).padStart(3,'0')+'.bin',
+             {redirect:'error',signal:AbortSignal.timeout(90000)});
+            a.equal(raw.status,200);
+            const b=Buffer.from(await raw.arrayBuffer());a(b.length<=3600000&&hash(b)===pin);parts.push(b);
+           }
+           const packed=Buffer.concat(parts);
+           a.equal(hash(packed),'fc9a7338f9c0dd1ba94f8dc8d1e67cc4ab3f96029c94036364c9ecb3ffce1c18');
+           const payload=require('node:zlib').inflateSync(packed,{maxOutputLength:232273852});
+           a.equal(hash(payload),'d682deeb9103f3092e73e6895ef57e1d0dabe39c1be9d2b489912d1a03964c72');
+           a.equal(payload.length,902896+64+231370892);
+           const previous=payload.subarray(0,902896),previousSig=payload.subarray(902896,902960);
+           a(hash(previous)===v9[0]&&hash(previousSig)===v9[1]);
+           const key=crypto.createPublicKey({key:Buffer.from(pub,'base64'),format:'der',type:'spki'});
+           a(crypto.verify(null,previous,key,previousSig));
+           const added=[];
+           for(const entry of [{"hash":"825e4845656ec71d99f05179091ed69fddea9873d8d9561abcd319d264a9bc09","len":904220,"name":"ghostrove-index.json","chunks":["9fcf410985966bf36928b8fb1b3c05d639d1b2de"]},{"hash":"c207cea06ec64860b08fefcc82b271180835af08d514a2b25f8679c91100c918","len":64,"name":"ghostrove-index.sig","chunks":["38ef5c2e429fa9e4007ffaea1da3cde14fe57145"]},{"name":"aa8c32d0efb7c9c1581341f7755c36ced5e9f413dccc38823e626ece2ebd2833","hash":"aa8c32d0efb7c9c1581341f7755c36ced5e9f413dccc38823e626ece2ebd2833","len":40144,"chunks":["602dff514178c2da52398f822fac33f2276e3310"]},{"name":"07e3b78b7ae2d0cccb88305875fcac39b87380aef267bf35a58354e957c6d7b2","hash":"07e3b78b7ae2d0cccb88305875fcac39b87380aef267bf35a58354e957c6d7b2","len":8965,"chunks":["6d07f3a4b5e6e3de871f78f350d785f7d85a54f1"]},{"hash":"7a57a6ebd98e48ae1b5eed8f9a6f4a9de7bc48639a14d04334f851fb9a22afa0","len":1990,"name":"catalog/cards.json","chunks":["2ca64570ae8dbe98d8654678d780e15fcc4290b1"]},{"hash":"1a674e48d0914ff96711df5150cdb1929602da4213f2ec033fa90ffa37977990","len":3787,"name":"icon.png","chunks":["80e87424e9bfd89c18d13001851d5646e967654e"]},{"hash":"1940da49f77ec814dacb5cdaee901f511552c663c07353a812fed833e44e6eaf","len":1121,"name":"LICENSE-BattleHits.txt","chunks":["47a01d9709da90c8d6192aec68fcb9bcc132d357"]},{"hash":"20a2a945c814584f26c2793bcf5eb0a4b001ac6309a5951c2bbb5557f3ca5291","len":11240571,"name":"me.poliroid.battlehits_2.4.3.wotmod","chunks":["f614ce90e18aedd34c51589f6197a9a7abe3a46e","4fc35e094f3f142d005655cd558388497ea2d44e","3f52bfe780db2edc5ba317e561b4d95b42b36f94","22580451136487e859784d8a1091bdaeb63b298c"]}]){
+            const chunks=[];
+            for(const sha of entry.chunks){
+            const r=await fetch('https://api.github.com/repos/'+repo+'/git/blobs/'+sha,{headers:{Authorization:'Bearer '+GH_TOKEN,Accept:'application/vnd.github+json'},redirect:'error',signal:AbortSignal.timeout(90000)});
+            a.equal(r.status,200);const file=await r.json();a.equal(file.sha,sha);a.equal(file.encoding,'base64');
+             const chunk=Buffer.from(file.content,'base64');a(chunk.length<=3000000);chunks.push(chunk);
+            }
+            const b=Buffer.concat(chunks);a(b.length===entry.len&&hash(b)===entry.hash);added.push(b);
+           }
+           const [expected,proof,notice,preview,doc,icon,license,hit]=added;
+           a.equal(hash(expected),APPROVAL);a(crypto.verify(null,expected,key,proof));
+           const index=JSON.parse(expected);
+           a(index.expires>Date.now()&&index.previousHash===old[0]&&index.packages.length===169&&index.tag===tag&&index.sequence===12&&!index.localOnlyBlobs.length);
+           a.deepEqual(index.packages.slice(0,-2),JSON.parse(previous).packages);
+           const last=index.packages.at(-1),card=JSON.parse(doc).mods[1];
+           a(last.id==='battle-hits'&&last.id===card.id&&last.manifest.files[0].sha256===hash(hit)&&last.manifest.files[3].sha256===hash(license));
+           a(index.packages.at(-2).id==='ghostrove-hangar-notice'&&index.packages.at(-2).manifest.files[0].sha256===hash(notice));
+           a(JSON.parse(doc).mods[0].preview.sha256===hash(preview)&&card.category==='garage');
+           a(card.preview.sha256===hash(icon)&&hash(doc)===index.cards.sha256);
+           const parent=await github('latest'),aliasRelease=await github('tags/'+alias);
+           a(aliasRelease.id===486064785&&!aliasRelease.draft&&!aliasRelease.prerelease&&!aliasRelease.immutable);
+           const found=(await github('?per_page=100')).filter(x=>x.tag_name===tag);a(found.length<=1);
+           if(parent.tag_name===prior){
+            const base=await files(parent);
+            const priorBytes=await github('assets/'+id(base.get(names[0]).id),'asset');
+            const priorSig=await github('assets/'+id(base.get(names[1]).id),'asset');
+            a(crypto.verify(null,priorBytes,key,priorSig)&&hash(priorBytes)===old[0]&&hash(priorSig)===old[1]);
+            const priorDoc=JSON.parse(priorBytes);a.equal(priorDoc.sequence,11);a.deepEqual(priorDoc.packages,index.packages.slice(0,-1));
+            a.equal(priorDoc.packages.at(-1).id,'ghostrove-hangar-notice');
+            a(parent.id===506350038&&base.size===715&&names.every((n,i)=>base.get(n)?.sha===old[i]));
+            if(!found.length||found[0].draft){
+             const active=await files(aliasRelease);
+             a.equal(active.size,12);
+             for(const [n,digest,k] of [["ghostrove-index.json","sha256:98cb67d5e23b1f50a6a1085cbbccf2008c4855cd5872dc21d0de2d8b3cc30a49",983181735],["ghostrove-index.json.before-10","sha256:043fc61e0bce7e9b19cf674a6d447c4ed043b74ae52d7c7d4a6fb9814879b073",978626522],["ghostrove-index.json.before-11","sha256:cbd191991a0687697cc5ce48b909a6a009e8e5d6f8a6be5ad62d5954acf8a49d",980155359],["ghostrove-index.json.before-7","sha256:68007f4bb9ac0990cd098e5cc17685fc9b0f934e194929488c3ec0b5682822f4",894879989],["ghostrove-index.json.before-8","sha256:62be523d085ce05d1da5c95f0ae23d14aad6cabc008e90f1298266bfab3348a7",978156307],["ghostrove-index.json.before-9","sha256:062a4e5ea5bb1f2e11ac3e3c3b9e530d962bd82c8d1492f42689b49cc5d14f79",978404992],["ghostrove-index.sig","sha256:0672fb0d136da6a1ff16908ffc64ebed82a1f0a2e8ac65b3c0530a2ba68a6348",983181811],["ghostrove-index.sig.before-10","sha256:87241f7c31546e9b3bb9f21930dac6975c04b8485472d1991c8bcbd1baf7a223",978626612],["ghostrove-index.sig.before-11","sha256:36b4df95ea106ed5e9ed2bfc700f7ffe715ebf9165cad7f066f86cd67870cf0a",980155432],["ghostrove-index.sig.before-7","sha256:556bd2d70ac335b373d66df097dd2e5154270b6a55155c77978ec2b921b5a365",894879987],["ghostrove-index.sig.before-8","sha256:64a39c216aeb35a9db15cc1625e83996126c75972d972ca01ea316863b999a43",978156389],["ghostrove-index.sig.before-9","sha256:a9235389e3b8cd45a56edb88453b8fd3691a721704ed995fb7e1c54f319d825f",978405107]])a(active.get(n)?.id===k&&active.get(n)?.sha===digest.slice(7));
+            }
+           }else a(parent.tag_name===tag&&parent.id===found[0]?.id&&!found[0].draft);
+           const inventory=new Map([[names[0],expected],[names[1],proof]]);
+           let offset=902960;
+           for(const pkg of index.packages.slice(0,-2))for(const file of pkg.manifest.files){
+            const h=file.sha256;
+            a(hex(h)&&Number.isSafeInteger(file.bytes)&&file.bytes>=0&&file.bytes<=134217728);
+            if(file.bytes===0)a.equal(h,hash(Buffer.alloc(0)));
+            if(inventory.has(h)){a.equal(inventory.get(h).length,file.bytes);continue}
+            const b=payload.subarray(offset,offset+file.bytes);
+            a.equal(b.length,file.bytes);a.equal(hash(b),h);offset+=file.bytes;inventory.set(h,b);
+           }
+           a.equal(offset,payload.length);a.equal(inventory.size,713);
+           const empty=hash(Buffer.alloc(0));
+           const markers=index.packages.flatMap(m=>m.manifest.files.filter(f=>f.sha256===empty));
+           a.equal(markers.length,7);
+           a(markers.every(f=>f.bytes===0&&f.policy==='managed-marker'&&f.scope==='configs'&&/^protanki\/state\/[a-z_]+\.(component|plugin)$/.test(f.name)));
+           a.equal(inventory.get(empty).length,0);inventory.delete(empty);
+           for(const b of [notice,preview,doc,icon,license,hit])inventory.set(hash(b),b);a.equal(inventory.size,718);
+           const release=found[0]??await github('','POST',{tag_name:tag,target_commitish:source,name:'GhostRove · Stable 12 · WoT EU 2.4.2.2',draft:true,prerelease:false,make_latest:'false'});
+           RID=String(id(release.id));console.log('Draft or existing release',RID);
+           a.equal(release.tag_name,tag);a(!release.prerelease);
+           const current=await files(release);
+           for(const [name,metadata] of current)a(inventory.has(name)&&hash(inventory.get(name))===metadata.sha);
+           let sent=0;
+           for(const [name,body] of [...inventory].sort((a,b)=>a[1].length-b[1].length)){
+            if(current.has(name))continue;
+            a(release.draft);
+            const uploaded=await github(RID+'/assets?name='+name,'POST',body);
+            if(++sent%50===0)console.log('Stored',sent,'assets in this run');
+            await new Promise(resolve=>setTimeout(resolve,1000));
+            a.equal(uploaded.name,name);a.equal(uploaded.digest,'sha256:'+hash(body));
+           }
+           await verified(await github(RID));
+           // Each uploaded object's digest and exact length were checked against the signed manifest by verified().
+          }
+          async function main(){
+           await prepare();
+           const candidate=await github(RID),parts=await verified(candidate),next=parts.map(hash);
+           const target=await github('tags/'+alias);
+           a(target.tag_name===alias&&!target.draft&&!target.prerelease&&!target.immutable);
+           async function head(){
+            const r=await github('latest');
+            a(!r.draft&&!r.prerelease);
+            if(r.tag_name===tag){a(String(r.id)===RID);return tag}
+            a.equal(r.tag_name,prior);
+            const m=await files(r);a(names.every((n,i)=>m.get(n)?.sha===old[i]));return prior;
+           }
+           async function check(){
+            const m=await files(target);
+            const allowed=new Map();
+            names.forEach((n,i)=>{
+             a.equal(m.get(n+'.before-7')?.sha,before[i]);allowed.set(n+'.before-7',[before[i]]);
+             a.equal(m.get(n+'.before-8')?.sha,v7[i]);allowed.set(n+'.before-8',[v7[i]]);
+             a.equal(m.get(n+'.before-9')?.sha,v8[i]);allowed.set(n+'.before-9',[v8[i]]);
+             a.equal(m.get(n+'.before-10')?.sha,v9[i]);allowed.set(n+'.before-10',[v9[i]]);
+             a.equal(m.get(n+'.before-11')?.sha,v10[i]);allowed.set(n+'.before-11',[v10[i]]);
+             allowed.set(n,[old[i],next[i]]);allowed.set(n+'.before-12',[old[i]]);allowed.set(n+'.next-12',[next[i]]);
+             const active=m.get(n)?.sha;
+             a(active===old[i]&&!m.has(n+'.before-12')||
+              m.has(n+'.before-12')&&(active===next[i]&&!m.has(n+'.next-12')||!active&&m.has(n+'.next-12')));
+            });
+            for(const [name,f] of m)a(allowed.get(name)?.includes(f.sha));
+            return m;
+           }
+           const current=await head(),initial=await check();
+           const done=m=>names.every((n,i)=>m.get(n)?.sha===next[i]);
+           if(current===tag){a(done(initial)&&!candidate.draft);return}
+           if(OP==='verify')return;
+           if(candidate.draft)await github(RID,'PATCH',{draft:false,make_latest:'false',
+            body:'WoT EU 2.4.2.2 · 169 позицій. Додано Battle Hits 2.4.3 від POLIROID (MIT). Ангар та оформлення → сторінка 2. Після бою відкрийте меню модів в ангарі для перегляду влучань за даними клієнта. Встановлення перевірено на стенді. Роботу в грі ще не перевіряли.\n\n169 entries. Added Battle Hits 2.4.3 by POLIROID (MIT). Garage and appearance → page 2. Review shots using game client data from the Garage mods menu after a battle. Installation tested in isolation, in-game verification pending.\n\nhttps://gitlab.com/wot-public-mods/battle-hits/-/releases/v2.4.3\n\nCredits · GhostRove, ProTanki and contributors, Jove modpack, XVM, PMOD, OpenWG, Aslain, Pruszko, Frant, Ekspoint, phantasm, Poliroid, izeberg and authors listed in the catalog.'});
+           const released=await github('tags/'+tag);a(!released.draft);await verified(released);
+           const probe='20a2a945c814584f26c2793bcf5eb0a4b001ac6309a5951c2bbb5557f3ca5291';
+           const res=await fetch('https://github.com/'+repo+'/releases/download/'+tag+'/'+probe,{redirect:'follow',signal:AbortSignal.timeout(60000)});
+           a(res.ok&&hash(Buffer.from(await res.arrayBuffer()))===probe);
+           a.equal(await head(),prior);
+           for(const [i,name] of names.entries()){
+            const m=await check();
+            if(m.get(name)?.sha===next[i]||m.has(name+'.next-12'))continue;
+            await github(target.id+'/assets?name='+name+'.next-12','POST',parts[i]);
+           }
+           // Keep both previous files under distinct names. Any interrupted pair fails signature
+           // verification. The same dispatch can finish from every intermediate rename.
+           for(const [i,name] of names.entries()){
+            const m=await check();
+            if(m.get(name)?.sha===next[i])continue;
+            a(m.get(name+'.next-12')?.sha===next[i]);a.equal(await head(),prior);
+            if(m.has(name))await github('assets/'+m.get(name).id,'PATCH',{name:name+'.before-12'});
+            await github('assets/'+m.get(name+'.next-12').id,'PATCH',{name});
+           }
+           a(done(await check()));a.equal(await head(),prior);await verified(await github(RID));
+           await github(RID,'PATCH',{make_latest:'true'});
+           for(let i=0;i<12;i++){
+            if(await head()===tag)break;
+            await new Promise(resolve=>setTimeout(resolve,2500));
+           }
+           a.equal(await head(),tag);a(done(await check()));
+           console.log('Published verified Stable 12');
+          }
+          main().catch(e=>{console.error('Stable publication stopped',e.code||e.name,e.stack?.split('\n').find(line=>line.includes('[stdin]')));process.exitCode=1});
+          NODE
