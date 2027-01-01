@@ -1,0 +1,113 @@
+name: GhostRove launcher 809 to 810
+on:
+  push:
+    branches: ['release/launcher-810-feed-7e164fe0']
+    paths: ['.github/workflows/ship-launcher-810-feed.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.ref == 'refs/heads/release/launcher-810-feed-7e164fe0' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify and publish the signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const a=require('node:assert/strict'),crypto=require('node:crypto');
+          const repo='GhstRove/GhostRove-Updates', commit='5fed152d539a29622f4ad841b445cc9c2ff4f8a9';
+          const files=[{"name":"77b9227dd46ad076e37575bcae584d93bf1d55371524324c4a5ce1e792eb384a","hash":"77b9227dd46ad076e37575bcae584d93bf1d55371524324c4a5ce1e792eb384a","len":7443,"sha":"4f3d20cfbaaa1c3066fabd6fd00501ac76314e11"},{"name":"b58ebb9df7a424541583c21b8182dd22402d7928a491ecfe002afa1673c63988","hash":"b58ebb9df7a424541583c21b8182dd22402d7928a491ecfe002afa1673c63988","len":43570,"sha":"59dcb491b0e45dc78d62e7326a9d73970479424d"},{"name":"ba26844da85f4e26d3edca02a3034d70049fb7d9e8e62f3717f723b36fb7ce94","hash":"ba26844da85f4e26d3edca02a3034d70049fb7d9e8e62f3717f723b36fb7ce94","len":24898,"sha":"64f1f33e255b0111fca8e85612821167f6f071ca"},{"name":"6a2f295b238c8babc8785a26b2072515ed026c2884b70008cc0feb6b4ae8a0e7","hash":"6a2f295b238c8babc8785a26b2072515ed026c2884b70008cc0feb6b4ae8a0e7","len":3845,"sha":"a732e981af62f93d7ee78c70aab4c9e7178a2533"},{"name":"100c94778220ffcc4f63a64ecc2a0a43663b53c00e607d2af3943a955329682d","hash":"100c94778220ffcc4f63a64ecc2a0a43663b53c00e607d2af3943a955329682d","len":16,"sha":"148c86d5c438f05cd891d2724d72a6024acd0b58"},{"name":"c217c46397a106515c6a33fcaf752b8d2188fe8363ad8394dac2506ee7e57666","hash":"c217c46397a106515c6a33fcaf752b8d2188fe8363ad8394dac2506ee7e57666","len":2468352,"sha":"1f7656a6df19cdc6098fc1d864c09444816fa97c"},{"name":"from-809.json","hash":"c85414fef6aed5764e826d28b4e3f3cee58623b43ded44a42457cc060d3b088f","len":2787,"sha":"66e0e31c433d3ea5f236b875562a1446aad0e5d6"}];
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+          function checked(file,b){
+            a.equal(b.length,file.len);a.equal(hash(b),file.hash);return b
+          }
+          const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+          async function api(path,method='GET',data,missing=false){
+            const binary=Buffer.isBuffer(data);
+            const prefix='https://'+(binary?'uploads':'api')+'.github.com/repos/'+repo+'/';
+            const r=await fetch(prefix+path,{method,headers:{
+              Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json',
+              'Content-Type':binary?'application/octet-stream':'application/json'},
+              body:binary?data:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(60000)});
+            if(missing&&r.status===404)return null;
+            if(!r.ok)throw Error(method+' '+path+' '+r.status);
+            return r.json()
+          }
+          async function latest(){
+            const r=await api('releases/latest');
+            a.equal(r.id,505804627);a.equal(r.tag_name,'ghostrove-stable-10');
+            console.log('latest',r.tag_name,r.id)
+          }
+          async function publicRead(tag,f){
+            const url='https://github.com/'+repo+'/releases/download/'+tag+'/'+f.name;
+            for(let i=0;i<6;i++){
+              const opts={redirect:'manual',signal:AbortSignal.timeout(45000)};
+              let r=await fetch(url,opts);
+              if([301,302,303,307,308].includes(r.status)){
+                const dst=new URL(r.headers.get('location'));
+                a(['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(dst.origin));
+                a(!dst.username&&!dst.password);
+                r=await fetch(dst,{...opts,redirect:'error'})
+              }
+              if(r.status===200){checked(f,Buffer.from(await r.arrayBuffer()));console.log(tag,f.name,f.len);return}
+              await r.body?.cancel();await sleep(5000)
+            }
+            throw Error('Unavailable: '+tag+' '+f.name)
+          }
+          (async()=>{
+            for(const f of files){
+              const blob=await api('git/blobs/'+f.sha);a.equal(blob.encoding,'base64');a.equal(blob.sha,f.sha);
+              f.bytes=checked(f,Buffer.from(blob.content,'base64'))
+            }
+            const envelope=JSON.parse(files[6].bytes);
+            const key=crypto.createPublicKey({type:'spki',format:'der',key:Buffer.from('MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=','base64')});
+            a.equal(hash(envelope.index),'7e164fe033491562a67e4d9aae1caf863b4d16455d94298cc9f2fbde3398da86');
+            a(crypto.verify(null,Buffer.from(envelope.index),key,Buffer.from(envelope.signatureHex,'hex')));
+            const m=JSON.parse(envelope.index);
+            a.equal(m.kind,'ghostrove-launcher-stable');a.equal(m.repository,repo);
+            a(m.schema===3&&m.base===809&&m.version===810&&m.issued<=Date.now()&&Date.now()<m.expires);
+            const plan=[...m.files,m.a04];a.equal(plan.length,6);
+            plan.forEach((entry,i)=>{a.equal(entry.sha256,files[i].name);a.equal(entry.bytes,files[i].len)});
+            const old={name:'from-797.json',hash:'3878407ed051014a509a6dc443349260e785d835987af81b68794333eaee4719',len:1874};
+            const anchor='launcher-stable',feed='from-809.json';
+            async function stable(published){
+              const r=await api('releases/tags/'+anchor);
+              a.equal(r.id,505718709);a(!r.draft&&!r.prerelease&&!r.immutable);
+              a.equal((await api('git/ref/tags/'+anchor)).object.sha,'68e907c84d8be319bad4b77003d4a9b0020b8963');
+              a.equal(r.assets.length,published?4:3);
+              const last=r.assets.find(x=>x.name==='from-800.json');a.equal(last.id,982907387);a.equal(last.size,3848);a.equal(last.digest,'sha256:fc3f602282d51ffb0bca70c7b7035d9f5d527512df38b8d768ee14ef30a027e0');
+            const prior=r.assets.find(x=>x.name==='from-798.json');
+              a.equal(prior.id,979998012);a.equal(prior.state,'uploaded');a.equal(prior.size,2602);
+              a.equal(prior.digest,'sha256:028d5ead8369c193134d0345dd4e4e5f06a77aab0051d490f2459b154a5eec68');
+              const f=r.assets.find(x=>x.name===old.name);
+              a.equal(f.id,979642120);a.equal(f.digest,'sha256:'+old.hash);a.equal(f.size,old.len);
+              if(published){
+                const g=r.assets.find(x=>x.name===feed);a.equal(g.size,files[6].len);
+                a.equal(g.digest,'sha256:'+files[6].hash);a.equal(g.state,'uploaded')
+              }
+            }
+            a.equal((await api('git/ref/heads/main')).object.sha,'5fed152d539a29622f4ad841b445cc9c2ff4f8a9');
+            await stable(false);await publicRead(anchor,old);
+            await publicRead(anchor,{name:'from-798.json',len:2602,hash:'028d5ead8369c193134d0345dd4e4e5f06a77aab0051d490f2459b154a5eec68'});
+            const priorRelease=await api('releases/tags/launcher-810');
+            a.equal(priorRelease.id,506348816);a(!priorRelease.draft&&!priorRelease.prerelease);
+            a.equal((await api('git/ref/tags/launcher-810')).object.sha,commit);
+            a.equal(priorRelease.assets.length,6);
+            for(const obj of files.slice(0,6)){
+              const asset=priorRelease.assets.find(x=>x.name===obj.name);
+              a.equal(asset.digest,'sha256:'+obj.hash);a.equal(asset.size,obj.len);a.equal(asset.state,'uploaded');
+              await publicRead('launcher-810',obj)
+            }
+            await stable(false);await latest();
+            a.equal(files[6].name,feed);
+            const uploaded=await api('releases/505718709/assets?name='+feed,'POST',files[6].bytes);
+            a.equal(uploaded.state,'uploaded');a.equal(uploaded.digest,'sha256:'+files[6].hash);
+            await stable(true);await publicRead(anchor,files[6]);await publicRead(anchor,old);await latest()
+          })().catch(e=>{console.error(String(e.message).split('?')[0],e.stack.split('\n').filter(l=>l.includes('[stdin]')).slice(-4));process.exitCode=1})
+          NODE
