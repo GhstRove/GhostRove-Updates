@@ -1,0 +1,135 @@
+name: GhostRove launcher 834
+on:
+  push:
+    branches: ['release/launcher-834-35503dba']
+    paths: ['.github/workflows/ship-launcher-834.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.ref == 'refs/heads/release/launcher-834-35503dba' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify and publish the signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const a=require('node:assert/strict'),crypto=require('node:crypto');
+          const repo='GhstRove/GhostRove-Updates', commit='5fed152d539a29622f4ad841b445cc9c2ff4f8a9';
+          const files=[{"name":"GhostRove-834-from-812.cjs","hash":"616c0b5320064c6927a52a5bb00cd126567628c36a263443915bd081b711079c","len":8676448,"chunks":["c1bd000119ea1e1260bee7b44c6af989ffa64dd1","117f711d32cd1f3f7d81433f3a8c3f08f0af40e9","dc5a1b3c1d8b697fb741c77f8c3e84f954fc77bb","a66eab784e5a45c7367e0e86af71a23e0e43fc0d"]},{"name":"from-812.json","hash":"36eed180e7c1a11059bc3e807f954e49ee63229a892f4ae0dc788c5847b62408","len":1008,"chunks":["3c55d05071fbb364c3cec300e90b86d7babba711"]},{"name":"GhostRove-834-from-823.cjs","hash":"cda06e409193345b6d4872ef6f99e37f0d25fe626f74af106fb91094606ba485","len":3646478,"chunks":["9bc8e328064381dfc324455aa295bc127513a6f3","3490f520d771864496429afdb9d4a954751c7463"]},{"name":"from-823.json","hash":"f93399eab335654f7d83255d8d838896e470722462b55e23576a02c2764ea826","len":1008,"chunks":["0e9873cb4b85ecaacce1769cb9c020ab09d44dde"]}];
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+          function checked(file,b){
+            a.equal(b.length,file.len);a.equal(hash(b),file.hash);return b
+          }
+          const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+          async function api(path,method='GET',data,missing=false){
+            const binary=Buffer.isBuffer(data);
+            const prefix='https://'+(binary?'uploads':'api')+'.github.com/repos/'+repo+'/';
+            const r=await fetch(prefix+path,{method,headers:{
+              Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json',
+              'Content-Type':binary?'application/octet-stream':'application/json'},
+              body:binary?data:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(60000)});
+            if(missing&&r.status===404)return null;
+            if(!r.ok)throw Error(method+' '+path+' '+r.status);
+            return r.json()
+          }
+          async function latest(){
+            const r=await api('releases/latest');
+            a.equal(r.id,506833269);a.equal(r.tag_name,'ghostrove-stable-14');
+            console.log('latest',r.tag_name,r.id)
+          }
+          async function publicRead(tag,f){
+            const url='https://github.com/'+repo+'/releases/download/'+tag+'/'+f.name;
+            for(let i=0;i<6;i++){
+              const opts={redirect:'manual',signal:AbortSignal.timeout(45000)};
+              let r=await fetch(url,opts);
+              if([301,302,303,307,308].includes(r.status)){
+                const dst=new URL(r.headers.get('location'));
+                a(['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(dst.origin));
+                a(!dst.username&&!dst.password);
+                r=await fetch(dst,{...opts,redirect:'error'})
+              }
+              if(r.status===200){checked(f,Buffer.from(await r.arrayBuffer()));console.log(tag,f.name,f.len);return}
+              await r.body?.cancel();await sleep(5000)
+            }
+            throw Error('Unavailable: '+tag+' '+f.name)
+          }
+          async function publish(tag,name,body,list){
+            await latest();
+            a.equal(await api('git/ref/tags/'+tag,'GET',undefined,true),null);
+            const draft=await api('releases','POST',{tag_name:tag,target_commitish:commit,name,body,draft:true,prerelease:false,make_latest:'false'});
+            a(draft.draft&&Number.isSafeInteger(draft.id));a.equal(draft.tag_name,tag);
+            const path='releases/'+draft.id;
+            console.log('Draft',tag,draft.id);
+            function match(f,asset){
+              a.equal(asset.name,f.name);a.equal(asset.size,f.len);a.equal(asset.state,'uploaded');
+              a.equal(asset.digest,'sha256:'+f.hash)
+            }
+            for(const f of list)match(f,await api(path+'/assets?name='+f.name,'POST',f.bytes));
+            function confirm(r){
+              a.equal(r.id,draft.id);a.equal(r.tag_name,tag);a.equal(r.target_commitish,commit);
+              a.equal(r.assets.length,list.length);
+              for(const f of list)match(f,r.assets.find(asset=>asset.name===f.name))
+            }
+            confirm(await api(path));
+            await latest();
+            const published=await api(path,'PATCH',{draft:false,prerelease:false,make_latest:'false',target_commitish:commit});
+            a(!published.draft&&!published.prerelease);
+            confirm(await api('releases/tags/'+tag));
+            a.equal((await api('git/ref/tags/'+tag)).object.sha,commit);
+            for(const f of list)await publicRead(tag,f);
+            await latest()
+          }
+          (async()=>{
+            for(const f of files){
+              const chunks=[];
+              for(const sha of f.chunks){
+                const blob=await api('git/blobs/'+sha);a.equal(blob.encoding,'base64');a.equal(blob.sha,sha);
+                chunks.push(Buffer.from(blob.content,'base64'))
+              }
+              f.bytes=checked(f,Buffer.concat(chunks))
+            }
+            const key=crypto.createPublicKey({type:'spki',format:'der',key:Buffer.from('MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=','base64')});
+            for(const [i,v] of [[0,812],[2,823]]){
+              const envelope=JSON.parse(files[i+1].bytes);
+              a(crypto.verify(null,Buffer.from(envelope.index),key,Buffer.from(envelope.signatureHex,'hex')));
+              const m=JSON.parse(envelope.index);
+              a.equal(m.kind,'ghostrove-launcher-stable');a.equal(m.repository,repo);
+              a(m.schema===2&&m.base===v&&m.version===834&&m.releaseVersion==='1.0.0'&&m.issued<=Date.now()&&Date.now()<m.expires);
+              a.equal(m.bundle.format,'offline-installer-v1');a.equal(m.bundle.sha256,files[i].hash);a.equal(m.bundle.bytes,files[i].len);
+              a.equal(files[i].name,'GhostRove-834-from-'+v+'.cjs');a.equal(files[i+1].name,'from-'+v+'.json')
+            }
+            const anchor='launcher-stable',old={"from-797.json":[1874,"sha256:3878407ed051014a509a6dc443349260e785d835987af81b68794333eaee4719",979642120],"from-798.json":[2602,"sha256:028d5ead8369c193134d0345dd4e4e5f06a77aab0051d490f2459b154a5eec68",979998012],"from-800.json":[3848,"sha256:fc3f602282d51ffb0bca70c7b7035d9f5d527512df38b8d768ee14ef30a027e0",982907387],"from-809.json":[2787,"sha256:c85414fef6aed5764e826d28b4e3f3cee58623b43ded44a42457cc060d3b088f",983091915],"from-810.json":[1181,"sha256:b179561278751c9e49514abec44d5e39d6788a9b950cac67efab5bc8e749af12",983746860],"from-811.json":[1003,"sha256:eebd0cf6998760dab9d6a3559ed0495a9d8de11f9dcd72377ebb0f1eef822222",984376425]},feeds=[files[1],files[3]];
+            async function stable(published){
+              a.equal((await api('git/ref/heads/main')).object.sha,commit);
+              const r=await api('releases/tags/'+anchor);
+              a.equal(r.id,505718709);a(!r.draft&&!r.prerelease&&!r.immutable);
+              a.equal((await api('git/ref/tags/'+anchor)).object.sha,'68e907c84d8be319bad4b77003d4a9b0020b8963');
+              a.equal(r.assets.length,6+published);
+              for(const [name,[len,digest,id]] of Object.entries(old)){
+                const f=r.assets.find(x=>x.name===name);
+                a.equal(f.id,id);a.equal(f.digest,digest);a.equal(f.size,len);a.equal(f.state,'uploaded')
+              }
+              for(const feed of feeds.slice(0,published)){
+                const f=r.assets.find(x=>x.name===feed.name);
+                a.equal(f.size,feed.len);a.equal(f.digest,'sha256:'+feed.hash);a.equal(f.state,'uploaded')
+              }
+            }
+            await stable(0);await latest();
+            a.equal(await api('releases/tags/launcher-834','GET',undefined,true),null);
+            await publish('launcher-834','GhostRove 1.0.0 · Launcher 834',"GhostRove 1.0.0 №834 · Windows x64\n\nВибір модів зберігається після успішного видалення. Після відновлення лаунчер попереджає, якщо не вдалося синхронізувати вибір. При першому підключенні кнопка показує, коли почнеться встановлення. Каталог модів оновлюється окремо.\n\nЦі пакети призначені для вже встановленого GhostRove №812 або №823. Перевірте оновлення лаунчера у програмі. Переконайтеся, що запропоновано №834, і закрийте GhostRove. Завантажте пару файлів для своєї збірки в окрему папку поза програмою. Відкрийте PowerShell у папці встановленого GhostRove, у першому рядку вкажіть папку завантаження. У разі помилки перевірки зупиніться. Після успіху скористайтеся звичайним ярликом.\n\nGhostRove 1.0.0 build 834 · Windows x64\n\nMod selection is saved after a successful removal. Restore now warns you if selection could not be synchronized. The first connection button makes it clear when installation will start. The mod catalog is delivered separately.\n\nFor existing installations of build 812 or 823 only. Check for launcher updates in GhostRove, confirm it offers 834, then close GhostRove. Save the matching pair of files in a separate folder outside the installation. Open PowerShell in the installed GhostRove folder and set the download folder on the first line. Stop if verification fails. Use the existing shortcut after success.\n\n* №812 → №834 · [GhostRove-834-from-812.cjs](https://github.com/GhstRove/GhostRove-Updates/releases/download/launcher-834/GhostRove-834-from-812.cjs) + [from-812.json](https://github.com/GhstRove/GhostRove-Updates/releases/download/launcher-stable/from-812.json)\n* №823 → №834 · [GhostRove-834-from-823.cjs](https://github.com/GhstRove/GhostRove-Updates/releases/download/launcher-834/GhostRove-834-from-823.cjs) + [from-823.json](https://github.com/GhstRove/GhostRove-Updates/releases/download/launcher-stable/from-823.json)\n\n```powershell\n$folder = 'C:\\Path\\To\\Download'\n$build = (Get-Content -LiteralPath .\\source\\launcher-build.json -Raw | ConvertFrom-Json).version\nif ($build -eq 834) { $build = ((Get-Content -LiteralPath .\\.gr-launcher\\offer-834 -Raw | ConvertFrom-Json).index | ConvertFrom-Json).base }\nif ($build -notin 812,823) { throw 'Expected 812 or 823' }\n$update = (Resolve-Path -LiteralPath (Join-Path $folder \"GhostRove-834-from-$build.cjs\")).Path\n$expected = if ($build -eq 812) { '616c0b5320064c6927a52a5bb00cd126567628c36a263443915bd081b711079c' } else { 'cda06e409193345b6d4872ef6f99e37f0d25fe626f74af106fb91094606ba485' }\nif ((Get-FileHash -LiteralPath $update -Algorithm SHA256).Hash -ne $expected) { throw 'Invalid package' }\nif ((Get-Content -LiteralPath .\\source\\launcher-build.json -Raw | ConvertFrom-Json).version -eq $build) {\n  & .\\runtime\\node\\node.exe .\\launcher-update.cjs --verify-bundle $update\n  if ($LASTEXITCODE -ne 0) { throw 'Verification failed' }\n}\n& .\\runtime\\node\\node.exe $update --install-834\nif ($LASTEXITCODE -ne 0) { throw 'Update did not finish' }\n```",[files[0],files[2]]);
+            for(const [i,f] of feeds.entries()){
+              await stable(i);await latest();
+              const asset=await api('releases/505718709/assets?name='+f.name,'POST',f.bytes);
+              a.equal(asset.digest,'sha256:'+f.hash);
+              await stable(i+1);await publicRead(anchor,f);await latest()
+            }
+            console.log('Published verified Launcher 834')
+          })().catch(e=>{console.error(e.message);process.exitCode=1})
+          NODE
