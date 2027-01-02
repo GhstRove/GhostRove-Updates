@@ -1,0 +1,140 @@
+name: GhostRove launcher 841
+on:
+  push:
+    branches: ['release/launcher-841-0ae2b72b']
+    paths: ['.github/workflows/ship-launcher-841.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.ref == 'refs/heads/release/launcher-841-0ae2b72b' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify and publish the signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const a=require('node:assert/strict'),crypto=require('node:crypto');
+          const repo='GhstRove/GhostRove-Updates', commit='5fed152d539a29622f4ad841b445cc9c2ff4f8a9';
+          const files=[{"name":"b25f146e7fba6d6a3b4bbb6fd55f1b5008d5ef0f3d94814cfecafb1150d28260","hash":"b25f146e7fba6d6a3b4bbb6fd55f1b5008d5ef0f3d94814cfecafb1150d28260","len":16,"chunks":["c5c4cf1c9ee59df1d8f2fa3e451c64d7dbaf496c"]},{"name":"0c985f67c50fb89ec54dbf136bbea9f806ff23c60df156a258dc8fd98ede0bd5","hash":"0c985f67c50fb89ec54dbf136bbea9f806ff23c60df156a258dc8fd98ede0bd5","len":6776,"chunks":["335d545e9dfb3238528fe55d343209bb95b9a64c"]},{"name":"10ab32ed5afed7353352ef96074cb1b15b81bfd6cad8bb33fca7e13da03b8998","hash":"10ab32ed5afed7353352ef96074cb1b15b81bfd6cad8bb33fca7e13da03b8998","len":12368,"chunks":["3a96a4aa4c18166a490254d5f21e6c0eb5043b1c"]},{"name":"3035b15512357c9fe7f0960f5bcf9b4626d25c26ce174e49339d90737c35a794","hash":"3035b15512357c9fe7f0960f5bcf9b4626d25c26ce174e49339d90737c35a794","len":2473984,"chunks":["054e7518138d31a0050ade30846acda1091d0d45","70b79093104b348457244b03add2ce9d7917a65b","65f8387c68d39b0006135be8c428aa122f155959","51cef9da2ea584adff340fb36bc169aff1b2dd53"]},{"name":"from-838.json","hash":"e02d8b22865f568b5fce8fd1019e65bc2ae08990fc74ae7e4be2bc1be90e7146","len":2284,"chunks":["5c20a7c3225acd253f55aa7d6ae3d879b55bfb45"]}];
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+          function checked(file,b){
+            a.equal(b.length,file.len);a.equal(hash(b),file.hash);return b
+          }
+          const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+          async function api(path,method='GET',data,missing=false){
+            const binary=Buffer.isBuffer(data);
+            const prefix='https://'+(binary?'uploads':'api')+'.github.com/repos/'+repo+'/';
+            const r=await fetch(prefix+path,{method,headers:{
+              Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json',
+              'Content-Type':binary?'application/octet-stream':'application/json'},
+              body:binary?data:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(60000)});
+            if(missing&&r.status===404)return null;
+            if(!r.ok)throw Error(method+' '+path+' '+r.status);
+            return r.json()
+          }
+          async function latest(){
+            const r=await api('releases/latest');
+            a.equal(r.id,506833269);a.equal(r.tag_name,'ghostrove-stable-14');
+            console.log('latest',r.tag_name,r.id)
+          }
+          async function publicRead(tag,f){
+            const url='https://github.com/'+repo+'/releases/download/'+tag+'/'+f.name;
+            for(let i=0;i<6;i++){
+              const opts={redirect:'manual',signal:AbortSignal.timeout(45000)};
+              let r=await fetch(url,opts);
+              if([301,302,303,307,308].includes(r.status)){
+                const dst=new URL(r.headers.get('location'));
+                a(['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(dst.origin));
+                a(!dst.username&&!dst.password);
+                r=await fetch(dst,{...opts,redirect:'error'})
+              }
+              if(r.status===200){checked(f,Buffer.from(await r.arrayBuffer()));console.log(tag,f.name,f.len);return}
+              await r.body?.cancel();await sleep(5000)
+            }
+            throw Error('Unavailable: '+tag+' '+f.name)
+          }
+          async function publish(tag,name,body,list){
+            await latest();
+            a.equal(await api('git/ref/tags/'+tag,'GET',undefined,true),null);
+            const draft=await api('releases','POST',{tag_name:tag,target_commitish:commit,name,body,draft:true,prerelease:false,make_latest:'false'});
+            a(draft.draft&&Number.isSafeInteger(draft.id));a.equal(draft.tag_name,tag);
+            const path='releases/'+draft.id;
+            console.log('Draft',tag,draft.id);
+            function match(f,asset){
+              a.equal(asset.name,f.name);a.equal(asset.size,f.len);a.equal(asset.state,'uploaded');
+              a.equal(asset.digest,'sha256:'+f.hash)
+            }
+            for(const f of list)match(f,await api(path+'/assets?name='+f.name,'POST',f.bytes));
+            function confirm(r){
+              a.equal(r.id,draft.id);a.equal(r.tag_name,tag);a.equal(r.target_commitish,commit);
+              a.equal(r.assets.length,list.length);
+              for(const f of list)match(f,r.assets.find(asset=>asset.name===f.name))
+            }
+            confirm(await api(path));
+            await latest();
+            const published=await api(path,'PATCH',{draft:false,prerelease:false,make_latest:'false',target_commitish:commit});
+            a(!published.draft&&!published.prerelease);
+            confirm(await api('releases/tags/'+tag));
+            a.equal((await api('git/ref/tags/'+tag)).object.sha,commit);
+            for(const f of list)await publicRead(tag,f);
+            await latest()
+          }
+          (async()=>{
+            for(const f of files){
+              const chunks=[];
+              for(const sha of f.chunks){
+                const blob=await api('git/blobs/'+sha);a.equal(blob.encoding,'base64');a.equal(blob.sha,sha);
+                chunks.push(Buffer.from(blob.content,'base64'))
+              }
+              f.bytes=checked(f,Buffer.concat(chunks))
+            }
+            const key=crypto.createPublicKey({type:'spki',format:'der',key:Buffer.from('MCowBQYDK2VwAyEA1tNQ9PRWZrOIelomZHSFLxA1p3PX7BTNyZ6kZXZfY3E=','base64')});
+            const feed=files.at(-1),feeds=[feed],objects=files.slice(0,-1);
+            const envelope=JSON.parse(feed.bytes);
+            a(crypto.verify(null,Buffer.from(envelope.index),key,Buffer.from(envelope.signatureHex,'hex')));
+            a.equal(hash(envelope.index),'0ae2b72ba7b26c12c69e036316357c5753f6164dd3040be6695d076a66414830');
+            const m=JSON.parse(envelope.index);
+            a.equal(m.kind,'ghostrove-launcher-stable');a.equal(m.repository,repo);
+            a(m.schema===3&&m.base===838&&m.version===841&&m.releaseVersion==='1.0.0'&&m.issued<=Date.now()&&Date.now()<m.expires);
+            a.equal(feed.name,'from-838.json');
+            a.deepEqual([...m.files,m.a04].map(f=>[f.sha256,f.sha256,f.bytes]),objects.map(o=>[o.name,o.hash,o.len]));
+            const anchor='launcher-stable';
+            async function catalog(){
+              const r=await api('releases/tags/catalog-2.4.2.2');
+              a.equal(r.id,486064785);
+              const assets=new Map(r.assets.map(f=>[f.name,f.digest]));
+              a.equal(assets.get('ghostrove-index.json'),'sha256:36dcf7d16cfb574beee5e26f5980456c1407e8c11cdd40386a5d950d2be9e6c6');
+              a.equal(assets.get('ghostrove-index.sig'),'sha256:413bf279d13e50abe5b4fe09ca1f2b52e88e13fb2f64b87ce44ce50a098524bc');
+            }
+            async function stable(published){
+              a.equal((await api('git/ref/heads/main')).object.sha,commit);
+              const r=await api('releases/tags/'+anchor);
+              a.equal(r.id,505718709);a(!r.draft&&!r.prerelease&&!r.immutable);
+              a.equal((await api('git/ref/tags/'+anchor)).object.sha,'68e907c84d8be319bad4b77003d4a9b0020b8963');
+              a.equal(r.assets.length,published);
+              for(const feed of feeds.slice(0,published)){
+                const f=r.assets.find(x=>x.name===feed.name);
+                a.equal(f.size,feed.len);a.equal(f.digest,'sha256:'+feed.hash);a.equal(f.state,'uploaded')
+              }
+            }
+            await stable(0);await latest();
+            a.equal(await api('releases/tags/launcher-841','GET',undefined,true),null);
+            await catalog();
+            await publish('launcher-841','GhostRove 1.0.0 · Launcher 841',"GhostRove 1.0.0 №841 · Windows x64\n\nЯкщо строк дії каталогу для поточної версії гри сплив, після вашого підтвердження GhostRove може завантажити новіший підписаний каталог. Вибір модів зберігається. Каталог Stable №14 та самі моди не змінено.\n\nУ №838 перевірте оновлення лаунчера та підтвердьте завантаження і перезапуск. Файли нижче призначені для автоматичного оновлення.\n\nIf the catalog for your game version has expired, GhostRove can fetch a newer signed catalog with your confirmation. Your mod selection is preserved. Stable catalog #14 and the mods are unchanged.\n\nIn build 838, check for launcher updates and confirm the download and restart. The assets below are used by the built-in updater.\n\n<details>\n<summary>Авторство · Credits</summary>\n\nGhostRove\nАвторство лаунчера · Launcher credits\n\n© 2026–2027 GhostRove · Усі права захищено.\nНапис стосується оригінальних складових лаунчера в межах умов нижче.\nЛаунчер та інтеграція модів — GhostRove.\nGhostRove — незалежний безкоштовний проєкт спільноти World of Tanks.\n\nЗберігайте підпис GhostRove. Не видавайте лаунчер, його код або частини\nінтерфейсу за власну розробку. Ділитися посиланням на офіційний випуск можна.\nУмови використання лаунчера українською й англійською наведено нижче.\n\nКожен мод має власне авторство й умови. Підпис GhostRove на лаунчері\nне означає авторства всіх модів чи інших матеріалів. Авторів і команди\nвказано в розділі «Про проєкт». Звідти можна відкрити «Ліцензії».\nЩоб уточнити авторство, попросити вилучити матеріал або отримати дозвіл,\nскористайтеся контактом у цьому розділі.\n\nEnglish\n\n© 2026–2027 GhostRove · All rights reserved.\nThis notice covers the original launcher components under the terms below.\nLauncher and mod integration by GhostRove.\nGhostRove is a free, independent community project for World of Tanks.\n\nKeep the GhostRove credit. Do not present the launcher, its code or parts\nof its interface as your own work. You may share a link to the official\nrelease. The launcher terms follow below in Ukrainian and English.\n\nEach mod has its own credits and terms. The GhostRove launcher credit\ndoes not claim authorship of all mods or other materials. See “About the\nproject” for creators and teams, and open “Licenses” there for notices.\nUse the contact in that section for credit corrections, removal requests\nor permission enquiries.\n\n</details>\n\n<details>\n<summary>Умови використання лаунчера</summary>\n\nGhostRove\nЛіцензія на безкоштовне використання лаунчера · Редакція 1\n\n1. Сфера дії\n\nЦі умови стосуються версії лаунчера GhostRove, яку правовласник надає\nразом із ними. Вони охоплюють лише оригінальний код лаунчера, тексти\nй елементи інтерфейсу в межах прав, які правовласник може надати.\nПідпис розробки лаунчера — GhostRove.\n\n2. Що дозволено\n\nПравовласник надає кожному користувачеві безоплатний невиключний дозвіл\nу всьому світі на строк чинності відповідних майнових прав. Ви можете\nзавантажувати, встановлювати, запускати й оновлювати лаунчер на пристроях\nпід вашим контролем, користуватися ним за призначенням, робити потрібні\nдля цього копії, зокрема резервні, та відновлювати лаунчер з них.\n\nМожна ділитися посиланням на офіційний випуск. Цей дозвіл не передає\nмайнових прав і не надає права видавати субліцензії.\n\n3. Авторство й поширення\n\nЗберігайте підпис GhostRove та повідомлення про авторство в копіях.\nНе вилучайте, не приховуйте й не підміняйте ці відомості. Не привласнюйте\nавторство лаунчера чи його частин і не приписуйте його тим, хто їх не\nстворював. Не представляйте змінену версію як офіційний випуск GhostRove.\n\nЦя ліцензія не дозволяє продавати чи розповсюджувати копії лаунчера,\nпублікувати його код, перепаковувати лаунчер для передачі іншим,\nпоширювати змінені версії або включати його код чи елементи інтерфейсу\nдо іншого продукту. Самого посилання на авторство для цих дій недостатньо.\nЩоб отримати окремий дозвіл, зверніться за контактом у розділі «Про проєкт».\n\n4. Інші права\n\nЦі умови не обмежують дій, дозволених законом без згоди правовласника,\nабо прав за окремими дозволами. Вони не поширюються на ідеї чи принципи\nроботи програми.\n\nМоди, каталог модів, World of Tanks, матеріали Wargaming, сторонні назви,\nзображення, звуки, шрифти, бібліотеки та компоненти, зокрема Electron,\nChromium, Node.js і XVM, не охоплені цією ліцензією. Права на них належать\nвідповідним правовласникам. Їхні власні ліцензії та повідомлення зберігають\nчинність, зокрема щодо копіювання, зміни й поширення. Дивіться розділ\n«Про проєкт» → «Ліцензії» та документи самих компонентів.\n\n</details>\n\n<details>\n<summary>Launcher license</summary>\n\nGhostRove\nFree-use license for the launcher · Revision 1\n\n1. Scope\n\nThese terms apply to the version of the GhostRove launcher that the rights\nholder provides with them. They cover only the original launcher code, text\nand interface elements to the extent that the rights holder can license them.\nThe launcher development credit is GhostRove.\n\n2. Permitted use\n\nThe rights holder grants each user a worldwide, royalty-free, non-exclusive\nlicense for the duration of the applicable economic rights. You may download,\ninstall, run and update the launcher on devices under your control, use it\nas intended, make the copies needed for those purposes, including\nbackups, and restore the launcher from those copies.\n\nYou may share a link to the official release. This permission does not\ntransfer ownership of any rights or grant the right to sublicense.\n\n3. Attribution and distribution\n\nKeep the GhostRove credit and authorship notices in your copies. Do not\nremove, conceal or replace them. Do not falsely claim that you or anyone\nelse created the launcher or any part of it. Do not present a modified\nversion as an official GhostRove release.\n\nThis license does not grant permission to sell or distribute copies of the\nlauncher, publish its code, repackage it for others, distribute modified\nversions or incorporate its code or interface elements into another product.\nGiving credit alone does not authorize these uses. To request separate\npermission, use the contact in “About the project”.\n\n4. Other rights\n\nThese terms do not restrict acts permitted by law without the rights\nholder’s consent or rights granted separately. They do not cover the ideas\nor principles behind the program.\n\nThis license excludes mods, the mod catalog, World of Tanks, Wargaming\nmaterials, third-party names, images, sounds, fonts, libraries and components\nincluding Electron, Chromium, Node.js and XVM. Their respective rights\nholders retain their rights. Their own licenses and notices remain in effect,\nincluding any permissions to copy, modify and redistribute. See “About the\nproject” → “Licenses” and the documents supplied with each component.\n\n</details>",objects);
+            await catalog();
+            for(const [i,f] of feeds.entries()){
+              await stable(i);await latest();
+              const asset=await api('releases/505718709/assets?name='+f.name,'POST',f.bytes);
+              a.equal(asset.digest,'sha256:'+f.hash);
+              await stable(i+1);await publicRead(anchor,f);await latest()
+            }
+            await catalog();console.log('Published verified Launcher 841')
+          })().catch(e=>{console.error(e.message);process.exitCode=1})
+          NODE
