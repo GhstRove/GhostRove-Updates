@@ -1,0 +1,101 @@
+name: Retire legacy GhostRove launcher upgrades
+on:
+  push:
+    branches: ['release/retire-launcher-before-838-79c52404']
+    paths: ['.github/workflows/retire-launcher-before-838.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ghostrove-release-publication
+  cancel-in-progress: false
+jobs:
+  retire:
+    if: github.repository == 'GhstRove/GhostRove-Updates' && github.ref == 'refs/heads/release/retire-launcher-before-838-79c52404' && github.event.before == '5fed152d539a29622f4ad841b445cc9c2ff4f8a9' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Withdraw only the pinned pre-838 upgrade paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const hash = s => require('node:crypto').createHash('sha256').update(s).digest('hex');
+          const pins = {"launcher-stable":[505718709,"4b80f6158eac139be52966f5e7d9c04c6ceb3ae543dfc77245955387aa3b4443",[979642120,979998012,982907387,983091915,983746860,984376425,985792941,985793076,985867862,985979189],"bb1e27eedf4570aacdb002fdfe45c330371bc76f541f77fecef6efaac6d547f8"],"launcher-798":[505718554,"013f10c0a83bb56cc802e52b1b2bf51f0e81839eb1c292c57ecb27fe5b5f0a78",[979641467,979641506,979641405],"42f3af0a0921a39cb6414a84e75b939bec9510a81304d4ba161b5e7c9e2b932c"],"launcher-800":[505790991,"f74b3c7e10b532981aa9630969fe5b85e5b2cd422131d52275910f37a1803cca",[979997652,979997567,979997522,979997335,979997474,979997394],"7f0e935229f60bc20200ee6d4d85870fa0c555e0c1e358d952a5e2e2991de22a"],"launcher-809":[506315452,"361ce0972bfe3cbfd20fb77f4d21fc0e8b339d4038b30243ce97c8d366278aab",[982906565,982906476,982906650,982906615,982906385,982906508,982906438,982906344,982906313,982906670],"5d4a89d8c4e7ff1f26f22e8b3877ec5c91cf4997bd9b93e4dd6499c5e67aaf9f"],"launcher-810":[506348816,"c7d9707dc512a710c0e1f839cc5a1884394219e9d9fda41c25419b8d3bc177a4",[983087477,983087424,983087225,983087292,983087357,983087543],"6d8ddb2e664b1da58e6337a2236b91339798e2367afb0f6122b803d07a1d0577"],"launcher-811":[506473946,"38e14779dd448036dad94e1ef4ffe221c55eccfddb19855d44c3e7bd23ad8b0f",[983746505],"7a6e38df77440e4a570d4923a9f502cf7d08736200a8f3ecc115e4b8704161cd"],"launcher-812":[506597938,"86a0a2069af23797778613e4e1d0f34d25868486432ffc6b8e96946269aa8f85",[984375639],"e1e27f47ebc1db0a5ad5dc47d63dfdf1bb5c04a8582c922246de3c8f275a2e52"],"launcher-834":[506885010,"b610613b9f5a77923f649d87bef01f7ad2d79b87362e84b986a8033271584590",[985792572,985792649],"8e5206f203993ca7668d4f119d8bef8c9d90f06989aeee8d28f11ca760960174"],"launcher-837":[506899820,"da79aee35b8b55f75ed7333d2e271c507a9578f80194ad721778e7ddee332706",[985867458],"365a3f1e524ec39b1216e48c0e91c88aa34c19f0e1da05f752f71ac9d19ead28"],"launcher-838":[506922664,"d8684fa02ad35c1d63bfc2c0889e9b0a93676bd66cd87ffd60acfd6d303d7070",[985978843],"118474387d57cf2f75ccd7abf2808dad04ca8fdef0c061fe6bcda502a6703d42"]};
+          const repo = 'GhstRove/GhostRove-Updates';
+          const main = '5fed152d539a29622f4ad841b445cc9c2ff4f8a9';
+          const channel = 'launcher-stable', current = 'launcher-838';
+          const previous = Object.keys(pins).filter(t => t!==channel && t!==current);
+          const authorizedAssets = new Set([...pins[channel][2],985978843]);
+          async function api(path,method='GET',body) {
+            const url='https://api.github.com/repos/'+repo+'/'+path;
+            const headers={Accept:'application/vnd.github+json', Authorization:'Bearer '+process.env.GH_TOKEN,'Content-Type':'application/json'};
+            const r=await fetch(url,{method,headers,redirect:'error',signal:AbortSignal.timeout(35000),body:body&&JSON.stringify(body)});
+            if(!r.ok) throw Error(method+' '+path+' '+r.status);
+            if(method==='DELETE'){assert.equal(r.status,204);return}
+            return r.json();
+          }
+          function digest(r){
+            assert(r.assets.every(a=>a.state==='uploaded'));
+            return hash(JSON.stringify(r.assets.map(a=>[a.id,a.name,a.size,a.digest]).sort((a,b)=>a[0]-b[0])));
+          }
+          async function protectedState(){
+            assert.equal((await api('git/ref/heads/main')).object.sha,main);
+            const l=await api('releases/latest'), c=await api('releases/tags/catalog-2.4.2.2');
+            assert.equal(l.id,506833269);assert.equal(l.tag_name,'ghostrove-stable-14');assert.equal(l.assets.length,718);
+            assert.equal(c.id,486064785);
+            for(const r of [l,c]){
+              assert.equal(r.assets.find(a=>a.name==='ghostrove-index.json').digest,'sha256:36dcf7d16cfb574beee5e26f5980456c1407e8c11cdd40386a5d950d2be9e6c6');
+              assert.equal(r.assets.find(a=>a.name==='ghostrove-index.sig').digest,'sha256:413bf279d13e50abe5b4fe09ca1f2b52e88e13fb2f64b87ce44ce50a098524bc');
+            }
+            return [digest(l),digest(c)];
+          }
+          async function read(tag){
+            assert(Object.hasOwn(pins,tag));
+            const [rid,body,ids,assets]=pins[tag];
+            const r=await api('releases/'+rid);
+            assert.equal(r.tag_name,tag);assert.equal(r.id,rid);assert(!r.immutable && !r.prerelease);
+            assert.equal(hash(r.body),body);assert.equal(digest(r),assets);
+            return r;
+          }
+          async function removeAsset(asset){
+            assert(authorizedAssets.has(asset.id));
+            const a=await api('releases/assets/'+asset.id);
+            assert.deepEqual([a.name,a.id,a.size,a.digest],[asset.name,asset.id,asset.size,asset.digest]);
+            await api('releases/assets/'+asset.id,'DELETE');
+            console.log('Retired',a.name);
+          }
+          async function run(){
+            const before=await protectedState(), old={};
+            for (const tag of Object.keys(pins)){old[tag]=await read(tag);assert(!old[tag].draft)}
+            const names=[797,798,800,809,810,811,812,823,834,837].map(v=>'from-'+v+'.json');
+            assert.deepEqual(old[channel].assets.map(a=>a.name).sort(),names);
+            const pkg=old[current].assets[0];
+            assert.equal(pkg.name,'GhostRove-838-from-837.cjs');assert.equal(pkg.id,985978843);
+            const paragraphs=old[current].body.split(/\r?\n\r?\n/);
+            assert(paragraphs[2].includes('№837') && paragraphs[5].includes('837') && paragraphs[6].includes(pkg.name) && paragraphs[7].includes('powershell') && paragraphs[8].startsWith('<details>'));
+            const body=[paragraphs[0],paragraphs[1],paragraphs[3],paragraphs[4],...paragraphs.slice(8)].join('\n\n');
+            assert(body.includes('© 2026') && !body.includes(pkg.name));
+            const text='Канал підписаних оновлень лаунчера GhostRove від збірки №838. Попередні переходи знято з публічної видачі.\n\nSigned GhostRove launcher updates starting with build 838. Earlier upgrade paths have been retired.';
+            console.log('Verified 10 offers and 31 payloads. Stable 14 unchanged.');
+            for(const name of names) await removeAsset(old[channel].assets.find(a=>a.name===name));
+            for(const [tag,notes] of [[channel,text],[current,body]]){
+              const r=await api('releases/'+pins[tag][0],'PATCH',{body:notes,make_latest:'false'});
+              assert.equal(r.tag_name,tag);assert(!r.draft);assert.equal(r.body.replaceAll('\r',''),notes.replaceAll('\r',''));
+            }
+            await removeAsset(pkg);
+            for(const tag of previous){
+              const r=await read(tag);
+              const d=await api('releases/'+r.id,'PATCH',{draft:true});
+              assert(d.draft && d.id===r.id);assert.equal(digest(d),pins[tag][3]);
+              console.log('Unpublished upgrade package',tag);
+            }
+            for(const tag of [channel,current]){
+              const r=await api('releases/'+pins[tag][0]);assert(!r.draft);assert.equal(r.assets.length,0);
+            }
+            assert.deepEqual(await protectedState(),before);
+            console.log('Retired all ten old routes. Launcher 838, stable channel, main and both catalog routes verified.');
+          }
+          run().catch(e=>{console.error(e.message.slice(0,260));process.exitCode=1});
+          NODE
